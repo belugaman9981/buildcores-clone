@@ -114,6 +114,23 @@ def review(desc):
         "\n\nWEB SNIPPETS:\n" + "\n".join(ctx)[:12000])
 
 
+def suggest(cat, fields, build):
+    ctx = []
+    qs = [f"best {cat} compatible with {build} 2026", f"best {cat} for {build} buying guide"] if build else [f"best {cat} 2026", f"best value {cat} 2026"]
+    for q in qs:
+        ctx += [f"{t}: {s}" for _, t, s in search(q, 5)]
+    text = chat(
+        f"Suggest up to 6 real {cat} products that are currently sold and fit this build: {build or 'no other parts chosen yet'}.\n"
+        "Use the web snippets and your own knowledge. Return ONLY a JSON array of objects with keys: name, "
+        "price (USD number or empty string), and these spec keys: " + "; ".join(fields) +
+        ". Numbers without units; socket like AM5; form as ATX, mATX or ITX. Leave a spec empty if unsure. "
+        "Don't invent products.\n\nWEB SNIPPETS:\n" + "\n".join(ctx)[:10000])
+    m = re.search(r"\[.*\]", text, re.S)
+    if not m:
+        raise ValueError("Model didn't return a list: " + text[:200])
+    return json.loads(m.group(0))
+
+
 class H(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="application/json"):
         b = body if isinstance(body, bytes) else body.encode()
@@ -135,6 +152,8 @@ class H(BaseHTTPRequestHandler):
                 out = lookup(data["q"], data["cat"], data["fields"])
             elif self.path == "/api/review":
                 out = {"text": review(data["desc"])}
+            elif self.path == "/api/suggest":
+                out = suggest(data["cat"], data["fields"], data.get("build", ""))
             else:
                 return self._send(404, json.dumps({"error": "not found"}))
             self._send(200, json.dumps(out))
@@ -174,6 +193,10 @@ input,select{width:100%}label{font-size:12px;color:var(--mu);display:block;margi
 .li{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--bd);font-size:13px}
 .li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}a{color:var(--ac)}
 #rvout{white-space:pre-wrap;font-size:14px;margin-top:10px}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;padding:16px}#modal.on{display:flex}
+#mbox{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;width:min(680px,100%);max-height:85vh;overflow:auto}
+.opt{display:flex;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid var(--bd)}.opt .t{flex:1;min-width:0}.opt small{color:var(--mu);display:block}
+.badge{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--bd);white-space:nowrap}.badge.ok{color:var(--ok)}.badge.bad{color:var(--bad)}.badge.unk{color:var(--mu)}
 </style></head><body>
 <div style="max-width:1100px;margin:auto"><h1>BuildPicker</h1>
 <div class="sub">Paste an Amazon link, ASIN or part name. It searches the web and fills in the specs.</div></div>
@@ -194,6 +217,8 @@ input,select{width:100%}label{font-size:12px;color:var(--mu);display:block;margi
 </div><div class="row" id="specs"></div>
 <div style="margin-top:10px"><button class="p" id="add">Save part</button></div>
 <div class="lib" id="lib"></div></div></div></div>
+<div id="modal"><div id="mbox"><div style="display:flex;justify-content:space-between;align-items:center"><h2 id="mtitle" style="margin:0"></h2><button class="x" id="mclose">Close</button></div>
+<div id="mlist"></div><button class="p" id="mfind" style="margin-top:10px;width:100%">Find options on the web</button><div id="mmsg" style="color:var(--mu);font-size:13px;margin-top:8px"></div></div></div>
 <script>
 const C={cpu:['CPU',['socket','tdp']],mb:['Motherboard',['socket','ram','form']],ram:['Memory',['ram']],gpu:['GPU',['len','tdp']],sto:['Storage',[]],psu:['PSU',['watts']],case:['Case',['form','gpumax','coolmax']],cool:['Cooler',['socket','height']]};
 const L={socket:'Socket (cooler: comma list)',tdp:'Power draw (W)',ram:'Memory type (DDR4/DDR5)',form:'Size (ATX/mATX/ITX)',len:'Length (mm)',watts:'Wattage (W)',gpumax:'Max GPU length (mm)',coolmax:'Max cooler height (mm)',height:'Height (mm)'};
@@ -239,9 +264,9 @@ function draw(){let t=0;['cpu','gpu'].forEach(c=>t+=(parseFloat(part(c)?.spec.td
 function render(){
 $('slots').innerHTML=Object.entries(C).map(([k,v])=>{const p=part(k),opts=parts.filter(x=>x.cat===k);
 return `<div class="slot"><b>${v[0]}</b><div class="nm ${p?'':'e'}">${p?esc(p.name):'Not chosen'}</div>`+
-(opts.length?`<select data-c="${k}" style="width:auto;max-width:110px"><option value="">${p?'Change':'Choose'}</option>${opts.map(o=>`<option value="${o.id}">${esc(o.name.slice(0,40))}</option>`).join('')}</select>`:'')+
+`<button data-ch="${k}">${p?'Change':'Choose'}</button>`+
 (p?`<span>$${p.price.toFixed(2)}</span><button class="x" data-r="${k}">✕</button>`:'')+`</div>`}).join('');
-document.querySelectorAll('[data-c]').forEach(s=>s.onchange=()=>{if(s.value){sel[s.dataset.c]=+s.value;save();render()}});
+document.querySelectorAll('[data-ch]').forEach(b=>b.onclick=()=>openCh(b.dataset.ch));
 document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{delete sel[b.dataset.r];save();render()});
 $('total').textContent='$'+Object.keys(sel).reduce((a,k)=>a+(part(k)?.price||0),0).toFixed(2);
 $('draw').textContent=draw()+' W';
@@ -253,6 +278,28 @@ $('rv').onclick=async()=>{const ks=Object.keys(sel).filter(k=>part(k));if(ks.len
 const desc=ks.map(k=>C[k][0]+': '+part(k).name+(part(k).url?' ('+part(k).url+')':'')+' | specs '+JSON.stringify(part(k).spec)).join('\n');
 const b=$('rv');b.disabled=true;$('rvout').textContent='Searching the web…';
 try{$('rvout').textContent=(await api('/api/review',{desc})).text}catch(e){$('rvout').textContent='Review failed: '+e.message}b.disabled=false};
+let chCat=null,sugg=[];
+const cnt=t=>checks().filter(c=>c[0]===t).length;
+function status(cat,cand){const had=parts.includes(cand);if(!had)parts.push(cand);const o=sel[cat];
+delete sel[cat];const b=cnt('bad'),k=cnt('ok');sel[cat]=cand.id;const w=cnt('bad'),k2=cnt('ok');
+if(o===undefined)delete sel[cat];else sel[cat]=o;if(!had)parts.pop();return w>b?'bad':k2>k?'ok':'unk'}
+function openCh(cat){chCat=cat;sugg=[];$('mmsg').textContent='';$('mtitle').textContent='Choose a '+C[cat][0];$('modal').classList.add('on');drawCh()}
+function drawCh(){const cat=chCat,lab={ok:'Works with your build',bad:'Won’t fit your build',unk:'Not enough info'};
+const row=(p,tag)=>{const st=status(cat,p),sp=Object.entries(p.spec).filter(e=>e[1]).map(e=>e[0]+' '+e[1]).join(', ');
+return `<div class="opt"><div class="t">${esc(p.name)}<small>${p.price?'$'+p.price.toFixed(2)+(sp?' · ':''):''}${esc(sp)}</small></div><span class="badge ${st}">${lab[st]}</span><button class="p" data-pick="${tag}">${tag[0]==='s'?'Add &amp; use':'Use'}</button></div>`};
+const mine=parts.filter(x=>x.cat===cat).map(p=>row(p,'p:'+p.id)),web=sugg.map((p,i)=>row(p,'s:'+i));
+$('mlist').innerHTML=(mine.length?mine.join(''):'<div style="color:var(--mu);padding:8px 0">No saved '+esc(C[cat][0])+' parts yet.</div>')+(web.length?'<h2 style="margin-top:14px">From the web</h2>'+web.join(''):'')}
+$('mlist').onclick=e=>{const b=e.target.closest('[data-pick]');if(!b)return;const[t,v]=b.dataset.pick.split(':');
+if(t==='p')sel[chCat]=+v;else{const p=sugg[+v];parts.push(p);sel[chCat]=p.id}
+save();$('modal').classList.remove('on');render()};
+$('mclose').onclick=()=>$('modal').classList.remove('on');
+$('modal').onclick=e=>{if(e.target.id==='modal')$('modal').classList.remove('on')};
+$('mfind').onclick=async()=>{const cat=chCat,b=$('mfind');b.disabled=true;b.textContent='Searching the web…';$('mmsg').textContent='';
+const build=Object.keys(sel).filter(k=>k!==cat&&part(k)).map(k=>C[k][0]+': '+part(k).name+' '+JSON.stringify(part(k).spec)).join('; ');
+try{const r=await api('/api/suggest',{cat:C[cat][0],fields:C[cat][1].map(k=>k+' ('+L[k]+')'),build});
+sugg=(Array.isArray(r)?r:[]).filter(x=>x&&x.name).map((x,i)=>({id:Date.now()+i,cat,name:String(x.name),price:parseFloat(x.price)||0,url:'',spec:Object.fromEntries(C[cat][1].map(k=>[k,x[k]==null?'':String(x[k])]))}));
+$('mmsg').textContent=sugg.length?'Check specs before buying; web results can be wrong.':'Nothing found. Try again or add a part by hand.';drawCh()}
+catch(e){$('mmsg').textContent='Search failed: '+e.message}b.disabled=false;b.textContent='Find options on the web'};
 render();
 </script></body></html>"""
 
