@@ -278,6 +278,7 @@ input,select{width:100%}label{font-size:12px;color:var(--mu);display:block;margi
 .teaser [hidden]{display:none}
 .teaser.th{width:48px;height:48px}.opt{min-height:70px}.opt:hover{background:color-mix(in srgb,var(--ac) 7%,var(--card))}
 .slot .nm small{display:block;color:var(--mu);font-size:12px}.slot a.buy{background:var(--ac);color:#fff;text-decoration:none;border-radius:8px;padding:6px 12px;font-size:13px}
+.price-link{font-size:12px;white-space:normal;overflow-wrap:anywhere}
 </style></head><body>
 <div style="max-width:1100px;margin:auto"><h1>BuildPicker</h1>
 <div class="sub">Paste an Amazon link, ASIN or part name. It searches the web and fills in the specs.</div></div>
@@ -304,7 +305,7 @@ input,select{width:100%}label{font-size:12px;color:var(--mu);display:block;margi
 <div style="display:flex;gap:8px;margin-top:10px"><input id="msearch" placeholder="Search parts (e.g. 9950X3D, X870, O11)"><select id="myear" style="width:auto"><option value="2023">2023+</option><option value="2020">2020+</option><option value="0">All years</option></select></div>
 <label style="margin:8px 0;display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="mfit" style="width:auto"> Only parts that fit my build</label>
 <div id="mlist"></div><div id="mmsg" style="color:var(--mu);font-size:13px;margin-top:8px"></div></div></div>
-<div style="max-width:1100px;margin:14px auto;color:var(--mu);font-size:12px">Part data: BuildCores OpenDB (CC BY-NC-SA 4.0, non-commercial use). Prices are yours to enter; OpenDB has none.</div>
+<div style="max-width:1100px;margin:14px auto;color:var(--mu);font-size:12px">Part data: BuildCores OpenDB (CC BY-NC-SA 4.0, non-commercial use). Compare prices on PCPartPicker; select the matching product and confirm retailer prices. Prices in this build are yours to enter.</div>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <script>
@@ -316,6 +317,7 @@ try{parts=JSON.parse(localStorage.getItem('bp_parts')||'[]');sel=JSON.parse(loca
 const $=id=>document.getElementById(id);
 const save=()=>{try{localStorage.setItem('bp_parts',JSON.stringify(parts));localStorage.setItem('bp_sel',JSON.stringify(sel))}catch(e){}};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const comparePrices=name=>`<a class="price-link" href="https://pcpartpicker.com/search/?q=${esc(encodeURIComponent(name))}" target="_blank" rel="noopener noreferrer" title="Search PCPartPicker for ${esc(name)}">Compare prices</a>`;
 const api=async(p,b)=>{const r=await fetch(p,{method:'POST',body:JSON.stringify(b)});const j=await r.json();if(!r.ok)throw new Error(j.error||'Request failed');return j};
 function fields(){const f=C[$('cat').value][1];$('specs').innerHTML=f.map(k=>`<div><label>${L[k]}</label><input data-k="${k}"></div>`).join('')}
 $('cat').innerHTML=Object.entries(C).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join('');
@@ -352,7 +354,7 @@ function draw(){let t=0;['cpu','gpu'].forEach(c=>t+=(parseFloat(part(c)?.spec.td
 function render(){
 $('slots').innerHTML=Object.entries(C).map(([k,v])=>{const p=part(k),opts=parts.filter(x=>x.cat===k);
 const th=p?teaser(p.cat,p.img,'th',p.name):'';
-return `<div class="slot"><b>${v[0]}</b>${th}<div class="nm ${p?'':'e'}">${p?esc(p.name)+'<small data-pr="'+k+'" style="cursor:pointer" title="Click to set price">'+(p.price?'$'+p.price.toFixed(2):'Set price')+' ✎</small>':'Not chosen'}</div>`+
+return `<div class="slot"><b>${v[0]}</b>${th}<div class="nm ${p?'':'e'}">${p?esc(p.name)+'<small data-pr="'+k+'" style="cursor:pointer" title="Click to set price">'+(p.price?'$'+p.price.toFixed(2):'Set price')+' ✎</small><small>'+comparePrices(p.name)+'</small>':'Not chosen'}</div>`+
 (p?`<a class="buy" href="${/^https?:/.test(p.url||'')?esc(p.url):'https://www.amazon.com/s?k='+encodeURIComponent(p.name)}" target="_blank" rel="noopener">${p.url?'Buy':'Find'}</a>`:'')+
 `<button data-ch="${k}" title="${p?'Swap':'Add'}">${p?'⇄':'+ Add'}</button>`+
 (p?`<button class="x" data-r="${k}" title="Remove">✕</button>`:'')+`</div>`}).join('');
@@ -418,7 +420,7 @@ const has=nm=>q.every(t=>nm.toLowerCase().includes(t));
 const mine=parts.filter(x=>x.cat===cat&&has(x.name));
 const items=(CATS_[cat]||[]).filter(x=>(!yr||x.y>=yr)&&has(x.n)).sort((a,b)=>b.y-a.y||a.n.localeCompare(b.n));
 const info=(sp)=>esc(Object.entries(sp).filter(e=>e[1]&&!/^(dw|dh|dd|aio)$/.test(e[0])).map(e=>e[0]+' '+e[1]).join(', '));
-const row=(name,sub,st,tag,img='')=>`<div class="opt" data-preview="${tag}">${teaser(cat,img,'',name)}<div class="t">${esc(name)}<small>${sub}</small></div><span class="badge ${st}">${lab[st]}</span><button class="p" data-pick="${tag}">Use</button></div>`;
+const row=(name,sub,st,tag,img='')=>`<div class="opt" data-preview="${tag}">${teaser(cat,img,'',name)}<div class="t">${esc(name)}<small>${sub}</small>${comparePrices(name)}</div><span class="badge ${st}">${lab[st]}</span><button class="p" data-pick="${tag}">Use</button></div>`;
 let html=mine.map(p=>row(p.name,(p.price?'$'+p.price.toFixed(2)+' · ':'')+info(p.spec)+' · saved',status(cat,p),'p:'+p.id,p.img)).join('');
 shown=[];let n=0;
 for(const x of items){const st=status(cat,{id:'tmp',cat,name:x.n,price:0,spec:x.s});if(fit&&st==='bad')continue;n++;
