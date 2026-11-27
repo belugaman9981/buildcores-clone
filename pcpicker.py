@@ -1,54 +1,117 @@
 """BuildPicker (local). Run: python buildpicker.py  ->  http://127.0.0.1:8000
-Needs env var ANTHROPIC_API_KEY. Uses only the standard library."""
-import json, os, re, urllib.request, urllib.error
+Needs env var DEEPSEEK_API_KEY. Uses only the standard library."""
+import json, os, re, urllib.parse, urllib.request, urllib.error
+from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-KEY = os.environ.get("ANTHROPIC_API_KEY")
-MODEL = os.environ.get("MODEL", "claude-sonnet-5-5")
+KEY = os.environ.get("DEEPSEEK_API_KEY")
+MODEL = os.environ.get("MODEL", "deepseek-chat")
 PORT = int(os.environ.get("PORT", "8000"))
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36",
+      "Accept-Language": "en-US,en;q=0.9"}
 
 
-def ask(prompt):
-    """Send a prompt to Claude with web search enabled; return the text."""
-    msgs = [{"role": "user", "content": prompt}]
-    for _ in range(4):  # continue if the server-side search loop pauses
-        body = json.dumps({
-            "model": MODEL, "max_tokens": 2500,
-            "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 6}],
-            "messages": msgs}).encode()
-        req = urllib.request.Request(
-            "https://api.anthropic.com/v1/messages", body,
-            {"x-api-key": KEY, "anthropic-version": "2023-06-01", "content-type": "application/json"})
-        with urllib.request.urlopen(req, timeout=180) as r:
-            d = json.load(r)
-        if d.get("stop_reason") != "pause_turn":
+def http_get(url, timeout=15):
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(500000).decode("utf-8", "ignore")
+
+
+def strip(html):
+    html = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", html)
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", html))).strip()
+
+
+def search(q, n=5):
+    """DuckDuckGo HTML search -> [(url, title, snippet)]. Returns [] if blocked."""
+    try:
+        html = http_get("https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(q))
+    except Exception:
+        return []
+    out = []
+    pat = r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>'
+    for m in re.finditer(pat, html, re.S):
+        href = m.group(1)
+        u = re.search(r"uddg=([^&]+)", href)
+        if u:
+            href = urllib.parse.unquote(u.group(1))
+        out.append((href, strip(m.group(2)), strip(m.group(3))))
+        if len(out) >= n:
             break
-        msgs.append({"role": "assistant", "content": d["content"]})
-    return "".join(b.get("text", "") for b in d["content"] if b.get("type") == "text").strip()
+    return out
+
+
+def resolve(q):
+    """Turn an Amazon link/ASIN into a product title if possible."""
+    m = re.search(r"/(?:dp|gp/product)/([A-Z0-9]{10})", q) or re.fullmatch(r"\s*(B0[A-Z0-9]{8})\s*", q)
+    if not m:
+        return q
+    asin = m.group(1)
+    try:
+        t = re.search(r'id="productTitle"[^>]*>(.*?)</span>', http_get("https://www.amazon.com/dp/" + asin), re.S)
+        if t:
+            return strip(t.group(1))
+    except Exception:
+        pass
+    return asin
+
+
+def chat(prompt):
+    body = json.dumps({"model": MODEL, "temperature": 0.1,
+                       "messages": [{"role": "user", "content": prompt}]}).encode()
+    req = urllib.request.Request("https://api.deepseek.com/chat/completions", body,
+                                 {"Authorization": "Bearer " + KEY, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.load(r)["choices"][0]["message"]["content"].strip()
 
 
 def lookup(q, cat, fields):
-    text = ask(
-        f"Use web search to identify this PC part: {q}\nCategory: {cat}.\n"
-        "If it is an Amazon link or ASIN, find the exact product and confirm specs from the "
-        "manufacturer's page or another reliable source. Return ONLY a JSON object with keys: "
-        "name (full product title), price (current USD number, or empty string if unknown), "
-        "and these spec keys: " + "; ".join(fields) + ". Numbers without units. Socket like AM5 or "
-        "LGA1700. Form factor as ATX, mATX or ITX. For a cooler give a comma list of every supported "
-        "socket. Use an empty string if you can't verify a value.")
+    name = resolve(q)
+    hits = search(name + " specifications")
+    ctx = [f"{t}\n{s}\n{u}" for u, t, s in hits]
+    pages = 0
+    for u, _, _ in hits:  # read the top two non-Amazon pages for real spec tables
+        if pages >= 2:
+            break
+        if "amazon." in u:
+            continue
+        try:
+            ctx.append("PAGE " + u + ":\n" + strip(http_get(u))[:5000])
+            pages += 1
+        except Exception:
+            pass
+    if not ctx:
+        ctx = ["(web search returned nothing; use only the product name)"]
+    text = chat(
+        f"Product: {name}\nCategory: {cat}\n\nWeb results:\n" + "\n\n".join(ctx)[:14000] +
+        "\n\nReturn ONLY a JSON object with keys: name (full product title), price (USD number from the "
+        "results, or empty string if not shown), and these spec keys: " + "; ".join(fields) +
+        ". Numbers without units. Socket like AM5 or LGA1700. Form factor as ATX, mATX or ITX. For a "
+        "cooler give a comma list of every supported socket. Use an empty string for anything the "
+        "results don't support. Do not guess.")
     m = re.search(r"\{.*\}", text, re.S)
     if not m:
-        raise ValueError("Claude didn't return specs: " + text[:200])
+        raise ValueError("Model didn't return specs: " + text[:200])
     return json.loads(m.group(0))
 
 
 def review(desc):
-    return ask(
-        "Review this PC build for compatibility. Use web search to check current facts: CPU/motherboard "
-        "socket and chipset, BIOS version needed for the CPU, RAM type and supported speeds, PCIe and "
-        "M.2 slots, case clearances, PSU wattage and connectors, and any known issues. Give a verdict "
-        "first (works / works with caveats / won't work), then short bullets. Mark anything you "
-        "couldn't verify.\n\n" + desc)
+    names = []
+    for line in desc.splitlines():
+        if ": " in line:
+            names.append(re.sub(r"\s*\(http\S*\)", "", line.split(": ", 1)[1].split(" | ")[0]))
+    queries = [n + " compatibility known issues" for n in names[:5]]
+    if len(names) >= 2:
+        queries.append(" ".join(names[:2]) + " compatible BIOS support")
+    ctx = []
+    for q in queries[:6]:
+        ctx += [f"[{q}] {t}: {s}" for _, t, s in search(q, 4)]
+    return chat(
+        "Review this PC build for compatibility. Use the web snippets plus your own knowledge: socket and "
+        "chipset, BIOS version needed for the CPU, RAM type and speeds, PCIe/M.2, case clearances, PSU "
+        "wattage and connectors, known issues. Verdict first (works / works with caveats / won't work), "
+        "then short bullets. Say what you couldn't verify.\n\nBUILD:\n" + desc +
+        "\n\nWEB SNIPPETS:\n" + "\n".join(ctx)[:12000])
 
 
 class H(BaseHTTPRequestHandler):
@@ -66,7 +129,7 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             if not KEY:
-                raise RuntimeError("ANTHROPIC_API_KEY is not set")
+                raise RuntimeError("DEEPSEEK_API_KEY is not set")
             data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             if self.path == "/api/lookup":
                 out = lookup(data["q"], data["cat"], data["fields"])
@@ -113,14 +176,14 @@ input,select{width:100%}label{font-size:12px;color:var(--mu);display:block;margi
 #rvout{white-space:pre-wrap;font-size:14px;margin-top:10px}
 </style></head><body>
 <div style="max-width:1100px;margin:auto"><h1>BuildPicker</h1>
-<div class="sub">Paste an Amazon link, ASIN or part name. Claude looks it up on the web and fills in the specs.</div></div>
+<div class="sub">Paste an Amazon link, ASIN or part name. It searches the web and fills in the specs.</div></div>
 <div class="grid">
 <div class="card"><h2>Your build</h2><div id="slots"></div>
 <div class="tot"><span>Total</span><span id="total">$0.00</span></div>
 <div class="tot" style="font-weight:400;color:var(--mu)"><span>Estimated draw</span><span id="draw">0 W</span></div></div>
 <div>
 <div class="card" style="margin-bottom:14px"><h2>Compatibility</h2><div id="checks"></div>
-<button id="rv" style="margin-top:10px">Web-check this build with Claude</button><div id="rvout"></div></div>
+<button id="rv" style="margin-top:10px">Web-check this build</button><div id="rvout"></div></div>
 <div class="card"><h2>Add a part</h2>
 <div class="row">
 <div><label>Category</label><select id="cat"></select></div>
@@ -195,6 +258,6 @@ render();
 
 if __name__ == "__main__":
     if not KEY:
-        print("Set ANTHROPIC_API_KEY first.")
+        print("Set DEEPSEEK_API_KEY first.")
     print(f"BuildPicker running at http://127.0.0.1:{PORT}")
     ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
