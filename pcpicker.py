@@ -7,6 +7,31 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 KEY = os.environ.get("DEEPSEEK_API_KEY")
 MODEL = os.environ.get("MODEL", "deepseek-chat")
 PORT = int(os.environ.get("PORT", "8000"))
+CAT_DIR = os.environ.get("CATALOG_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "catalog"))
+CATALOG = {}
+for _k in ("cpu", "mb", "ram", "gpu", "sto", "psu", "case", "cool"):
+    try:
+        with open(os.path.join(CAT_DIR, _k + ".json"), encoding="utf-8") as _f:
+            CATALOG[_k] = json.load(_f)
+    except Exception:
+        CATALOG[_k] = []
+
+
+def catalog_match(ck, q):
+    """Best OpenDB match for a pasted part name (None if nothing close)."""
+    qt = set(re.findall(r"[a-z0-9]+", q.lower())) - {"amd", "intel", "nvidia", "the", "with", "for", "and"}
+    if not qt:
+        return None
+    best, key = None, None
+    for it in CATALOG.get(ck, []):
+        nt = set(re.findall(r"[a-z0-9]+", it["n"].lower()))
+        hit = len(qt & nt) / len(qt)
+        if hit < 0.7:
+            continue
+        k = (hit, -len(nt - qt), it.get("y", 0))
+        if key is None or k > key:
+            best, key = it, k
+    return best
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36",
       "Accept-Language": "en-US,en;q=0.9"}
 
@@ -91,8 +116,11 @@ def chat(prompt):
         return json.load(r)["choices"][0]["message"]["content"].strip()
 
 
-def lookup(q, cat, fields):
+def lookup(q, cat, fields, ck=""):
     name = resolve(q)
+    it = catalog_match(ck, name) if ck else None
+    if it:  # found in the BuildCores OpenDB catalog: exact specs, no scraping
+        return {"name": it["n"], "price": "", **it["s"]}
     hits = search(name + " specifications")
     ctx = [f"{t}\n{s}\n{u}" for u, t, s in hits]
     pages = 0
@@ -180,6 +208,9 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
+        m = re.fullmatch(r"/catalog/(\w+)\.json", self.path.split("?")[0])
+        if m:
+            return self._send(200, json.dumps(CATALOG.get(m.group(1), []), separators=(",", ":")))
         self._send(200, PAGE, "text/html; charset=utf-8")
 
     def do_POST(self):
@@ -188,7 +219,7 @@ class H(BaseHTTPRequestHandler):
                 raise RuntimeError("DEEPSEEK_API_KEY is not set")
             data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             if self.path == "/api/lookup":
-                out = lookup(data["q"], data["cat"], data["fields"])
+                out = lookup(data["q"], data["cat"], data["fields"], data.get("ck", ""))
             elif self.path == "/api/review":
                 out = {"text": review(data["desc"])}
             elif self.path == "/api/suggest":
@@ -265,14 +296,16 @@ input,select{width:100%}label{font-size:12px;color:var(--mu);display:block;margi
 <div style="margin-top:10px"><button class="p" id="add">Save part</button></div>
 <div class="lib" id="lib"></div></div></div></div>
 <div id="modal"><div id="mbox"><div style="display:flex;justify-content:space-between;align-items:center"><h2 id="mtitle" style="margin:0"></h2><button class="x" id="mclose">Close</button></div>
-<div id="mlist"></div><select id="mtier" style="margin-top:10px"><option value="">Any budget</option><option value="budget">Budget</option><option value="mid">Mid-range</option><option value="high">High-end</option><option value="flagship">Flagship</option></select>
-<button class="p" id="mfind" style="margin-top:8px;width:100%">Find options on the web</button><div id="mmsg" style="color:var(--mu);font-size:13px;margin-top:8px"></div></div></div>
+<div style="display:flex;gap:8px;margin-top:10px"><input id="msearch" placeholder="Search parts (e.g. 9950X3D, X870, O11)"><select id="myear" style="width:auto"><option value="2023">2023+</option><option value="2020">2020+</option><option value="0">All years</option></select></div>
+<label style="margin:8px 0;display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="mfit" style="width:auto"> Only parts that fit my build</label>
+<div id="mlist"></div><div id="mmsg" style="color:var(--mu);font-size:13px;margin-top:8px"></div></div></div>
+<div style="max-width:1100px;margin:14px auto;color:var(--mu);font-size:12px">Part data: BuildCores OpenDB (CC BY-NC-SA 4.0, non-commercial use). Prices are yours to enter; OpenDB has none.</div>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <script>
 const C={cpu:['CPU',['socket','tdp']],mb:['Motherboard',['socket','ram','form']],ram:['Memory',['ram']],gpu:['GPU',['len','tdp']],sto:['Storage',[]],psu:['PSU',['watts']],case:['Case',['form','gpumax','coolmax']],cool:['Cooler',['socket','height']]};
 const L={socket:'Socket (cooler: comma list)',tdp:'Power draw (W)',ram:'Memory type (DDR4/DDR5)',form:'Size (ATX/mATX/ITX)',len:'Length (mm)',watts:'Wattage (W)',gpumax:'Max GPU length (mm)',coolmax:'Max cooler height (mm)',height:'Height (mm)'};
-const FR={ITX:1,mATX:2,ATX:3};
+const FR={ITX:1,mATX:2,ATX:3,EATX:4};
 let parts=[],sel={};
 try{parts=JSON.parse(localStorage.getItem('bp_parts')||'[]');sel=JSON.parse(localStorage.getItem('bp_sel')||'{}')}catch(e){}
 const $=id=>document.getElementById(id);
@@ -283,7 +316,7 @@ function fields(){const f=C[$('cat').value][1];$('specs').innerHTML=f.map(k=>`<d
 $('cat').innerHTML=Object.entries(C).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join('');
 $('cat').onchange=fields;fields();
 $('look').onclick=async()=>{const q=$('q').value.trim();if(!q)return;const b=$('look');b.disabled=true;b.textContent='Searching the web…';
-try{const cat=$('cat').value,r=await api('/api/lookup',{q,cat:C[cat][0],fields:C[cat][1].map(k=>k+' ('+L[k]+')')});
+try{const cat=$('cat').value,r=await api('/api/lookup',{q,ck:cat,cat:C[cat][0],fields:C[cat][1].map(k=>k+' ('+L[k]+')')});
 if(r.name)$('name').value=r.name;if(r.price!==''&&r.price!=null)$('price').value=r.price;
 document.querySelectorAll('#specs input').forEach(i=>{const v=r[i.dataset.k];i.value=(v==null?'':v)})}
 catch(e){alert('Lookup failed: '+e.message)}b.disabled=false;b.textContent='Look up on the web'};
@@ -295,7 +328,7 @@ parts.push({id:Date.now(),cat:$('cat').value,name,price:parseFloat($('price').va
 const part=c=>parts.find(p=>p.id===sel[c]);
 function checks(){const o=[],g=c=>part(c),n=(c,k)=>parseFloat(g(c)?.spec[k])||0,add=(t,m)=>o.push([t,m]);
 const cpu=g('cpu'),mb=g('mb'),ram=g('ram'),gpu=g('gpu'),psu=g('psu'),cs=g('case'),co=g('cool');
-if(cpu&&mb){const a=(cpu.spec.socket||'').toUpperCase(),b=(mb.spec.socket||'').toUpperCase();
+if(cpu&&mb){const a=(cpu.spec.socket||'').toUpperCase().replace(/\s+/g,''),b=(mb.spec.socket||'').toUpperCase().replace(/\s+/g,'');
 if(!a||!b)add('warn','CPU/motherboard socket missing.');else add(a===b?'ok':'bad',a===b?`CPU and board share socket ${a}.`:`Socket mismatch: CPU ${a} vs board ${b}.`)}
 if(mb&&ram){const a=(mb.spec.ram||'').toUpperCase(),b=(ram.spec.ram||'').toUpperCase();
 if(!a||!b)add('warn','Memory type missing on board or RAM.');else add(a===b?'ok':'bad',a===b?`Board and RAM are both ${a}.`:`RAM mismatch: board takes ${a}, memory is ${b}.`)}
@@ -303,7 +336,7 @@ if(mb&&cs){const a=FR[mb.spec.form],b=FR[cs.spec.form];
 if(!a||!b)add('warn','Board or case size missing.');else add(a<=b?'ok':'bad',a<=b?`${mb.spec.form} board fits a ${cs.spec.form} case.`:`${mb.spec.form} board is too big for a ${cs.spec.form} case.`)}
 if(gpu&&cs){const l=n('gpu','len'),m=n('case','gpumax');
 if(!l||!m)add('warn','GPU length or case GPU clearance missing.');else add(l<=m?'ok':'bad',l<=m?`GPU (${l} mm) fits with ${m-l} mm to spare.`:`GPU is ${l} mm but case allows ${m} mm.`)}
-if(co&&cpu){const s=(co.spec.socket||'').toUpperCase().split(/[ ,\/]+/),c=(cpu.spec.socket||'').toUpperCase();
+if(co&&cpu){const s=(co.spec.socket||'').toUpperCase().replace(/LGA\s+/g,'LGA').split(/[ ,\/]+/),c=(cpu.spec.socket||'').toUpperCase().replace(/\s+/g,'');
 if(!c||!s[0])add('warn','Cooler or CPU socket missing.');else add(s.includes(c)?'ok':'bad',s.includes(c)?`Cooler supports ${c}.`:`Cooler doesn’t list ${c} support.`)}
 if(co&&cs){const h=n('cool','height'),m=n('case','coolmax');
 if(!h||!m)add('warn','Cooler height or case cooler clearance missing.');else add(h<=m?'ok':'bad',h<=m?`Cooler (${h} mm) fits the case.`:`Cooler is ${h} mm but case allows ${m} mm.`)}
@@ -314,12 +347,13 @@ function draw(){let t=0;['cpu','gpu'].forEach(c=>t+=(parseFloat(part(c)?.spec.td
 function render(){
 $('slots').innerHTML=Object.entries(C).map(([k,v])=>{const p=part(k),opts=parts.filter(x=>x.cat===k);
 const th=p?(/^https?:/.test(p.img||'')?`<img class="th" src="${esc(p.img)}" alt="">`:`<div class="th">${v[0].slice(0,4)}</div>`):'';
-return `<div class="slot"><b>${v[0]}</b>${th}<div class="nm ${p?'':'e'}">${p?esc(p.name)+'<small>$'+p.price.toFixed(2)+'</small>':'Not chosen'}</div>`+
-(p&&/^https?:/.test(p.url||'')?`<a class="buy" href="${esc(p.url)}" target="_blank" rel="noopener">Buy</a>`:'')+
+return `<div class="slot"><b>${v[0]}</b>${th}<div class="nm ${p?'':'e'}">${p?esc(p.name)+'<small data-pr="'+k+'" style="cursor:pointer" title="Click to set price">'+(p.price?'$'+p.price.toFixed(2):'Set price')+' ✎</small>':'Not chosen'}</div>`+
+(p?`<a class="buy" href="${/^https?:/.test(p.url||'')?esc(p.url):'https://www.amazon.com/s?k='+encodeURIComponent(p.name)}" target="_blank" rel="noopener">${p.url?'Buy':'Find'}</a>`:'')+
 `<button data-ch="${k}" title="${p?'Swap':'Add'}">${p?'⇄':'+ Add'}</button>`+
 (p?`<button class="x" data-r="${k}" title="Remove">✕</button>`:'')+`</div>`}).join('');
 document.querySelectorAll('[data-ch]').forEach(b=>b.onclick=()=>openCh(b.dataset.ch));
 document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{delete sel[b.dataset.r];save();render()});
+document.querySelectorAll('[data-pr]').forEach(b=>b.onclick=()=>{const pp=part(b.dataset.pr),v=prompt('Price in $ for '+pp.name,pp.price||'');if(v!==null){pp.price=parseFloat(v)||0;save();render()}});
 $('total').textContent='$'+Object.keys(sel).reduce((a,k)=>a+(part(k)?.price||0),0).toFixed(2);
 $('draw').textContent=draw()+' W';
 const ic={ok:'✓',bad:'✕',warn:'!'};
@@ -335,23 +369,28 @@ const cnt=t=>checks().filter(c=>c[0]===t).length;
 function status(cat,cand){const had=parts.includes(cand);if(!had)parts.push(cand);const o=sel[cat];
 delete sel[cat];const b=cnt('bad'),k=cnt('ok');sel[cat]=cand.id;const w=cnt('bad'),k2=cnt('ok');
 if(o===undefined)delete sel[cat];else sel[cat]=o;if(!had)parts.pop();return w>b?'bad':k2>k?'ok':'unk'}
-function openCh(cat){chCat=cat;sugg=[];$('mmsg').textContent='';$('mtitle').textContent='Choose a '+C[cat][0];$('modal').classList.add('on');drawCh()}
+const CATS_={};let shown=[];
+async function loadCat(k){if(!CATS_[k]){try{CATS_[k]=await (await fetch('/catalog/'+k+'.json')).json()}catch(e){CATS_[k]=[]}}return CATS_[k]}
+async function openCh(cat){chCat=cat;$('mtitle').textContent='Choose a '+C[cat][0];$('msearch').value='';$('modal').classList.add('on');$('mmsg').textContent='Loading…';$('mlist').innerHTML='';await loadCat(cat);drawCh();$('msearch').focus()}
 function drawCh(){const cat=chCat,lab={ok:'Works with your build',bad:'Won’t fit your build',unk:'Not enough info'};
-const row=(p,tag)=>{const st=status(cat,p),sp=Object.entries(p.spec).filter(e=>e[1]).map(e=>e[0]+' '+e[1]).join(', ');
-return `<div class="opt"><div class="t">${esc(p.name)}<small>${p.price?'$'+p.price.toFixed(2)+(sp?' · ':''):''}${esc(sp)}</small></div><span class="badge ${st}">${lab[st]}</span><button class="p" data-pick="${tag}">${tag[0]==='s'?'Add &amp; use':'Use'}</button></div>`};
-const mine=parts.filter(x=>x.cat===cat).map(p=>row(p,'p:'+p.id)),web=sugg.map((p,i)=>row(p,'s:'+i));
-$('mlist').innerHTML=(mine.length?mine.join(''):'<div style="color:var(--mu);padding:8px 0">No saved '+esc(C[cat][0])+' parts yet.</div>')+(web.length?'<h2 style="margin-top:14px">From the web</h2>'+web.join(''):'')}
+const q=$('msearch').value.toLowerCase().split(/\s+/).filter(Boolean),yr=+$('myear').value,fit=$('mfit').checked;
+const has=nm=>q.every(t=>nm.toLowerCase().includes(t));
+const mine=parts.filter(x=>x.cat===cat&&has(x.name));
+const items=(CATS_[cat]||[]).filter(x=>(!yr||x.y>=yr)&&has(x.n)).sort((a,b)=>b.y-a.y||a.n.localeCompare(b.n));
+const info=(sp)=>esc(Object.entries(sp).filter(e=>e[1]&&!/^(dw|dh|dd|aio)$/.test(e[0])).map(e=>e[0]+' '+e[1]).join(', '));
+const row=(name,sub,st,tag)=>`<div class="opt"><div class="t">${esc(name)}<small>${sub}</small></div><span class="badge ${st}">${lab[st]}</span><button class="p" data-pick="${tag}">Use</button></div>`;
+let html=mine.map(p=>row(p.name,(p.price?'$'+p.price.toFixed(2)+' · ':'')+info(p.spec)+' · saved',status(cat,p),'p:'+p.id)).join('');
+shown=[];let n=0;
+for(const x of items){const st=status(cat,{id:'tmp',cat,name:x.n,price:0,spec:x.s});if(fit&&st==='bad')continue;n++;
+if(shown.length<60){shown.push(x);html+=row(x.n,[x.y||'',x.c,info(x.s)].filter(Boolean).join(' · '),st,'c:'+(shown.length-1))}}
+$('mlist').innerHTML=html||'<div style="color:var(--mu);padding:8px 0">Nothing matches.</div>';
+$('mmsg').textContent=(CATS_[cat]||[]).length?`${n} matches${n>60?' (showing 60, search to narrow)':''}`:'Catalog is empty. Run: python build_catalog.py'}
+['msearch','myear','mfit'].forEach(i=>{$(i).oninput=drawCh;$(i).onchange=drawCh});
 $('mlist').onclick=e=>{const b=e.target.closest('[data-pick]');if(!b)return;const[t,v]=b.dataset.pick.split(':');
-if(t==='p')sel[chCat]=+v;else{const p=sugg[+v];parts.push(p);sel[chCat]=p.id}
+if(t==='p')sel[chCat]=+v;else{const x=shown[+v],p={id:Date.now(),cat:chCat,name:x.n,price:0,url:'',img:'',spec:x.s};parts.push(p);sel[chCat]=p.id}
 save();$('modal').classList.remove('on');render()};
 $('mclose').onclick=()=>$('modal').classList.remove('on');
 $('modal').onclick=e=>{if(e.target.id==='modal')$('modal').classList.remove('on')};
-$('mfind').onclick=async()=>{const cat=chCat,b=$('mfind');b.disabled=true;b.textContent='Searching the web…';$('mmsg').textContent='';
-const build=Object.keys(sel).filter(k=>k!==cat&&part(k)).map(k=>C[k][0]+': '+part(k).name+' '+JSON.stringify(part(k).spec)).join('; ');
-try{const r=await api('/api/suggest',{cat:C[cat][0],fields:C[cat][1].map(k=>k+' ('+L[k]+')'),build,tier:$('mtier').value});
-sugg=(Array.isArray(r)?r:[]).filter(x=>x&&x.name).map((x,i)=>({id:Date.now()+i,cat,name:String(x.name),price:parseFloat(x.price)||0,url:'',spec:Object.fromEntries(C[cat][1].map(k=>[k,x[k]==null?'':String(x[k])]))}));
-$('mmsg').textContent=sugg.length?'Check specs before buying; web results can be wrong.':'Nothing found. Try again or add a part by hand.';drawCh()}
-catch(e){$('mmsg').textContent='Search failed: '+e.message}b.disabled=false;b.textContent='Find options on the web'};
 let R=null;const S=.01;
 function init3d(){if(!window.THREE||!THREE.OrbitControls){$('vmsg').textContent='3D view needs internet to load three.js.';return}
 try{const cv=$('cv'),r=new THREE.WebGLRenderer({canvas:cv,antialias:true});r.setPixelRatio(Math.min(devicePixelRatio,2));
@@ -376,8 +415,8 @@ function draw3d(){if(!R){init3d();if(!R)return}
 while(R.g.children.length){const c=R.g.children.pop();if(c.geometry)c.geometry.dispose()}
 const P=c=>part(c),n=(c,k)=>parseFloat(P(c)?.spec[k])||0,RED=0xd92d3a;
 const cs=P('case'),mb=P('mb'),cpu=P('cpu'),co=P('cool'),ram=P('ram'),gpu=P('gpu'),psu=P('psu');
-const form=cs?.spec.form||mb?.spec.form||'ATX';
-const [W,H,D]={ATX:[230,470,460],mATX:[215,400,400],ITX:[190,340,360]}[form]||[230,470,460];
+const form=cs?.spec.form||mb?.spec.form||'ATX';const dm=cs&&n('case','dw')?[n('case','dw'),n('case','dh'),n('case','dd')]:null;
+const [W,H,D]=dm||({ATX:[230,470,460],mATX:[215,400,400],ITX:[190,340,360]}[form]||[230,470,460]);
 R.grid.position.y=(-H/2-8)*S;
 if(cs){const c=tone(cs.name,0x555b66);box(W,H,D,0,0,0,c,{t:.13,e:c===0x1b1d22?0x777777:0xcfd4da,m:.1});box(W,8,D,0,-H/2,0,c,{m:.2});box(6,H,D,-W/2,0,0,c,{m:.2})}
 const [bh,bd]={ATX:[305,244],mATX:[244,244],ITX:[170,170]}[mb?.spec.form||form]||[305,244];
@@ -385,7 +424,7 @@ const fx=-W/2+12,by=H/2-30-bh/2,bz=-D/2+30+bd/2;
 if(mb)box(3,bh,bd,fx-1.5,by,bz,tone(mb.name,0x20302a),{e:0x66ffaa});
 const cy=by+bh*.17,cz=bz-bd*.1;
 if(cpu&&mb)box(6,38,38,fx+3,cy,cz,0xc6ccd4,{m:.8,r:.3});
-if(co){const aio=/aio|liquid|\b(120|140|240|280|360|420)\s?mm/i.test(co.name),c=tone(co.name,0x2a2d33),bad=n('cool','height')>0&&n('case','coolmax')>0&&n('cool','height')>n('case','coolmax');
+if(co){const aio=co.spec.aio==='1'||/aio|liquid|\b(120|140|240|280|360|420)\s?mm/i.test(co.name),c=tone(co.name,0x2a2d33),bad=n('cool','height')>0&&n('case','coolmax')>0&&n('cool','height')>n('case','coolmax');
 if(aio){cyl(38,55,fx+35,cy,cz,bad?RED:0x15171a);cyl(32,4,fx+64,cy,cz,0xff4fa3,{em:0xff2f8f});
 box(120,27,360,-W/2+95,H/2-28,-D/2+45+180,bad?RED:c,{m:.3});
 for(let i=0;i<3;i++)cyl(55,25,-W/2+95,H/2-55,-D/2+45+60+i*120,0x101215,{em:0x221122}).rotation.set(0,0,0)}
@@ -402,5 +441,7 @@ render();
 if __name__ == "__main__":
     if not KEY:
         print("Set DEEPSEEK_API_KEY first.")
+    n = sum(len(v) for v in CATALOG.values())
+    print(f"Catalog: {n} parts" if n else "No catalog yet. Run:  python build_catalog.py")
     print(f"BuildPicker running at http://127.0.0.1:{PORT}")
     ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
