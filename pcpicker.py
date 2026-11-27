@@ -272,6 +272,9 @@ input,select{width:100%}label{font-size:12px;color:var(--mu);display:block;margi
 .view{padding:0;height:min(60vh,520px);position:relative;overflow:hidden;background:#0e0f12}#cv{width:100%;height:100%;display:block}
 #vmsg{position:absolute;left:12px;bottom:10px;color:#8b94a3;font-size:12px;pointer-events:none}
 .th{width:48px;height:48px;border-radius:8px;background:#fff;border:1px solid var(--bd);object-fit:contain;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;color:#6a7380}
+.teaser{width:62px;height:54px;border:1px solid var(--bd);border-radius:8px;background:#f3f5f7;display:grid;place-items:center;overflow:hidden;flex:none}
+.teaser svg{width:100%;height:100%}.teaser img{width:100%;height:100%;object-fit:contain;background:#fff}
+.teaser.th{width:48px;height:48px}.opt{min-height:70px}.opt:hover{background:color-mix(in srgb,var(--ac) 7%,var(--card))}
 .slot .nm small{display:block;color:var(--mu);font-size:12px}.slot a.buy{background:var(--ac);color:#fff;text-decoration:none;border-radius:8px;padding:6px 12px;font-size:13px}
 </style></head><body>
 <div style="max-width:1100px;margin:auto"><h1>BuildPicker</h1>
@@ -346,7 +349,7 @@ if(!o.length)add('warn','Pick two or more related parts to see checks.');return 
 function draw(){let t=0;['cpu','gpu'].forEach(c=>t+=(parseFloat(part(c)?.spec.tdp)||0));return t+(sel.mb?50:0)+(sel.ram?10:0)+(sel.sto?10:0)+(sel.cool?10:0)}
 function render(){
 $('slots').innerHTML=Object.entries(C).map(([k,v])=>{const p=part(k),opts=parts.filter(x=>x.cat===k);
-const th=p?(/^https?:/.test(p.img||'')?`<img class="th" src="${esc(p.img)}" alt="">`:`<div class="th">${v[0].slice(0,4)}</div>`):'';
+const th=p?teaser(p.cat,p.img,'th'):'';
 return `<div class="slot"><b>${v[0]}</b>${th}<div class="nm ${p?'':'e'}">${p?esc(p.name)+'<small data-pr="'+k+'" style="cursor:pointer" title="Click to set price">'+(p.price?'$'+p.price.toFixed(2):'Set price')+' ✎</small>':'Not chosen'}</div>`+
 (p?`<a class="buy" href="${/^https?:/.test(p.url||'')?esc(p.url):'https://www.amazon.com/s?k='+encodeURIComponent(p.name)}" target="_blank" rel="noopener">${p.url?'Buy':'Find'}</a>`:'')+
 `<button data-ch="${k}" title="${p?'Swap':'Add'}">${p?'⇄':'+ Add'}</button>`+
@@ -358,7 +361,7 @@ $('total').textContent='$'+Object.keys(sel).reduce((a,k)=>a+(part(k)?.price||0),
 $('draw').textContent=draw()+' W';
 const ic={ok:'✓',bad:'✕',warn:'!'};
 $('checks').innerHTML=checks().map(([t,m])=>`<div class="chk ${t}"><i>${ic[t]}</i><span>${m}</span></div>`).join('');
-$('lib').innerHTML=parts.map(p=>`<div class="li"><span>${C[p.cat][0]}: ${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>`:esc(p.name)}</span><button class="x" data-d="${p.id}">Delete</button></div>`).join('')||'<div style="color:var(--mu);padding-top:8px;font-size:13px">No saved parts yet.</div>';
+$('lib').innerHTML=parts.map(p=>`<div class="li">${teaser(p.cat,p.img)}<span>${C[p.cat][0]}: ${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>`:esc(p.name)}</span><button class="x" data-d="${p.id}">Delete</button></div>`).join('')||'<div style="color:var(--mu);padding-top:8px;font-size:13px">No saved parts yet.</div>';
 document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{const id=+b.dataset.d;parts=parts.filter(p=>p.id!==id);for(const k in sel)if(sel[k]===id)delete sel[k];save();render()})}
 $('rv').onclick=async()=>{const ks=Object.keys(sel).filter(k=>part(k));if(ks.length<2){$('rvout').textContent='Pick at least two parts first.';return}
 const desc=ks.map(k=>C[k][0]+': '+part(k).name+(part(k).url?' ('+part(k).url+')':'')+' | specs '+JSON.stringify(part(k).spec)).join('\n');
@@ -372,25 +375,54 @@ if(o===undefined)delete sel[cat];else sel[cat]=o;if(!had)parts.pop();return w>b?
 const CATS_={};let shown=[];
 async function loadCat(k){if(!CATS_[k]){try{CATS_[k]=await (await fetch('/catalog/'+k+'.json')).json()}catch(e){CATS_[k]=[]}}return CATS_[k]}
 async function openCh(cat){chCat=cat;$('mtitle').textContent='Choose a '+C[cat][0];$('msearch').value='';$('modal').classList.add('on');$('mmsg').textContent='Loading…';$('mlist').innerHTML='';await loadCat(cat);drawCh();$('msearch').focus()}
-function drawCh(){const cat=chCat,lab={ok:'Works with your build',bad:'Won’t fit your build',unk:'Not enough info'};
+function teaser(cat,img='',size=''){
+if(/^https?:/.test(img||''))return `<div class="teaser ${size}"><img src="${esc(img)}" alt=""></div>`;
+const art={
+cpu:'<rect x="17" y="12" width="30" height="30" rx="3" fill="#222831" stroke="#667386" stroke-width="2"/><rect x="24" y="19" width="16" height="16" rx="2" fill="#c5a96b"/><path d="M22 8v4m8-4v4m8-4v4M22 42v4m8-4v4m8-4v4M13 18h4m-4 9h4m-4 9h4m30-18h4m-4 9h4m-4 9h4" stroke="#8b94a3" stroke-width="2"/>',
+mb:'<rect x="12" y="7" width="40" height="48" rx="3" fill="#21443a" stroke="#5d9c7d" stroke-width="2"/><rect x="22" y="18" width="19" height="19" rx="2" fill="#222831" stroke="#aab4bf"/><rect x="43" y="12" width="4" height="28" rx="1" fill="#d5b55d"/><rect x="17" y="41" width="26" height="3" fill="#c5a96b"/><circle cx="18" cy="13" r="2" fill="#bdc7d2"/><circle cx="46" cy="48" r="2" fill="#bdc7d2"/>',
+ram:'<rect x="9" y="22" width="46" height="15" rx="3" fill="#252a32" stroke="#667386" stroke-width="2"/><rect x="15" y="25" width="8" height="8" rx="1" fill="#4a8f69"/><rect x="27" y="25" width="8" height="8" rx="1" fill="#4a8f69"/><rect x="39" y="25" width="8" height="8" rx="1" fill="#4a8f69"/><path d="M14 37v5m7-5v5m7-5v5m7-5v5m7-5v5m7-5v5" stroke="#c5a96b" stroke-width="2"/>',
+gpu:'<rect x="6" y="17" width="53" height="25" rx="4" fill="#252a32" stroke="#778394" stroke-width="2"/><circle cx="23" cy="29" r="8" fill="#15191f" stroke="#8693a3" stroke-width="2"/><circle cx="43" cy="29" r="8" fill="#15191f" stroke="#8693a3" stroke-width="2"/><circle cx="23" cy="29" r="2" fill="#aab4bf"/><circle cx="43" cy="29" r="2" fill="#aab4bf"/><path d="M12 42v5m6-5v5m6-5v5m6-5v5" stroke="#c5a96b" stroke-width="2"/>',
+sto:'<rect x="9" y="24" width="48" height="12" rx="3" fill="#252a32" stroke="#778394" stroke-width="2"/><rect x="18" y="27" width="22" height="6" rx="1" fill="#486e5c"/><circle cx="13" cy="30" r="1.5" fill="#c5a96b"/><circle cx="53" cy="30" r="1.5" fill="#c5a96b"/>',
+psu:'<rect x="12" y="10" width="40" height="44" rx="4" fill="#252a32" stroke="#778394" stroke-width="2"/><circle cx="32" cy="30" r="13" fill="#171b21" stroke="#929eac" stroke-width="2"/><circle cx="32" cy="30" r="3" fill="#c5a96b"/><path d="M32 17v10m11 3H33m-1 13V33m-11-3h10" stroke="#778394" stroke-width="2"/>',
+case:'<path d="M20 7h27l6 5v43H20z" fill="#252a32" stroke="#778394" stroke-width="2"/><path d="M26 14h21v35H26z" fill="#3c4653" stroke="#aab4bf"/><circle cx="37" cy="28" r="8" fill="#1e252d" stroke="#66a5bd" stroke-width="2"/><circle cx="37" cy="42" r="5" fill="#1e252d" stroke="#66a5bd" stroke-width="2"/>',
+cool:'<rect x="13" y="10" width="38" height="44" rx="3" fill="#343a44" stroke="#8995a5" stroke-width="2"/><circle cx="32" cy="32" r="14" fill="#191d23" stroke="#708092" stroke-width="2"/><circle cx="32" cy="32" r="3" fill="#c5a96b"/><path d="M32 18v11m12 3H33m-1 14V34m-12-2h10" stroke="#8a97a8" stroke-width="2"/>'
+};
+return `<div class="teaser ${size}"><svg viewBox="0 0 64 64" aria-hidden="true">${art[cat]||art.mb}</svg></div>`
+}
+let previewRestore=null;
+function clearPreview(){if(!previewRestore)return;const restore=previewRestore;previewRestore=null;restore()}
+function previewItem(tag){
+clearPreview();
+const [kind,value]=tag.split(':');let candidate;
+if(kind==='p')candidate=parts.find(p=>p.id===+value);
+else{const x=shown[+value];if(x){candidate={id:'__preview__',cat:chCat,name:x.n,price:0,url:'',img:x.img||'',spec:x.s};parts.push(candidate)}}
+if(!candidate)return;
+const had=Object.prototype.hasOwnProperty.call(sel,chCat),previous=sel[chCat],cat=chCat;
+sel[cat]=candidate.id;
+previewRestore=()=>{if(had)sel[cat]=previous;else delete sel[cat];if(candidate.id==='__preview__')parts=parts.filter(p=>p!==candidate);draw3d()};
+draw3d()
+}
+function drawCh(){clearPreview();const cat=chCat,lab={ok:'Works with your build',bad:'Won’t fit your build',unk:'Not enough info'};
 const q=$('msearch').value.toLowerCase().split(/\s+/).filter(Boolean),yr=+$('myear').value,fit=$('mfit').checked;
 const has=nm=>q.every(t=>nm.toLowerCase().includes(t));
 const mine=parts.filter(x=>x.cat===cat&&has(x.name));
 const items=(CATS_[cat]||[]).filter(x=>(!yr||x.y>=yr)&&has(x.n)).sort((a,b)=>b.y-a.y||a.n.localeCompare(b.n));
 const info=(sp)=>esc(Object.entries(sp).filter(e=>e[1]&&!/^(dw|dh|dd|aio)$/.test(e[0])).map(e=>e[0]+' '+e[1]).join(', '));
-const row=(name,sub,st,tag)=>`<div class="opt"><div class="t">${esc(name)}<small>${sub}</small></div><span class="badge ${st}">${lab[st]}</span><button class="p" data-pick="${tag}">Use</button></div>`;
-let html=mine.map(p=>row(p.name,(p.price?'$'+p.price.toFixed(2)+' · ':'')+info(p.spec)+' · saved',status(cat,p),'p:'+p.id)).join('');
+const row=(name,sub,st,tag,img='')=>`<div class="opt" data-preview="${tag}">${teaser(cat,img)}<div class="t">${esc(name)}<small>${sub}</small></div><span class="badge ${st}">${lab[st]}</span><button class="p" data-pick="${tag}">Use</button></div>`;
+let html=mine.map(p=>row(p.name,(p.price?'$'+p.price.toFixed(2)+' · ':'')+info(p.spec)+' · saved',status(cat,p),'p:'+p.id,p.img)).join('');
 shown=[];let n=0;
 for(const x of items){const st=status(cat,{id:'tmp',cat,name:x.n,price:0,spec:x.s});if(fit&&st==='bad')continue;n++;
-if(shown.length<60){shown.push(x);html+=row(x.n,[x.y||'',x.c,info(x.s)].filter(Boolean).join(' · '),st,'c:'+(shown.length-1))}}
+if(shown.length<60){shown.push(x);html+=row(x.n,[x.y||'',x.c,info(x.s)].filter(Boolean).join(' · '),st,'c:'+(shown.length-1),x.img)}}
 $('mlist').innerHTML=html||'<div style="color:var(--mu);padding:8px 0">Nothing matches.</div>';
-$('mmsg').textContent=(CATS_[cat]||[]).length?`${n} matches${n>60?' (showing 60, search to narrow)':''}`:'Catalog is empty. Run: python build_catalog.py'}
+$('mmsg').textContent=(CATS_[cat]||[]).length?`${n} matches${n>60?' (showing 60, search to narrow)':''} · Hover a part to preview it in 3D.`:'Catalog is empty. Run: python build_catalog.py'}
+ $('mlist').onpointerover=e=>{const row=e.target.closest('.opt[data-preview]');if(row&&!row.contains(e.relatedTarget))previewItem(row.dataset.preview)};
+ $('mlist').onpointerout=e=>{const row=e.target.closest('.opt[data-preview]');if(row&&!row.contains(e.relatedTarget))clearPreview()};
 ['msearch','myear','mfit'].forEach(i=>{$(i).oninput=drawCh;$(i).onchange=drawCh});
-$('mlist').onclick=e=>{const b=e.target.closest('[data-pick]');if(!b)return;const[t,v]=b.dataset.pick.split(':');
-if(t==='p')sel[chCat]=+v;else{const x=shown[+v],p={id:Date.now(),cat:chCat,name:x.n,price:0,url:'',img:'',spec:x.s};parts.push(p);sel[chCat]=p.id}
+$('mlist').onclick=e=>{const b=e.target.closest('[data-pick]');if(!b)return;clearPreview();const[t,v]=b.dataset.pick.split(':');
+if(t==='p')sel[chCat]=+v;else{const x=shown[+v],p={id:Date.now(),cat:chCat,name:x.n,price:0,url:'',img:x.img||'',spec:x.s};parts.push(p);sel[chCat]=p.id}
 save();$('modal').classList.remove('on');render()};
-$('mclose').onclick=()=>$('modal').classList.remove('on');
-$('modal').onclick=e=>{if(e.target.id==='modal')$('modal').classList.remove('on')};
+$('mclose').onclick=()=>{clearPreview();$('modal').classList.remove('on')};
+$('modal').onclick=e=>{if(e.target.id==='modal'){clearPreview();$('modal').classList.remove('on')}};
 let R=null;const S=.01;
 function init3d(){if(!window.THREE||!THREE.OrbitControls){$('vmsg').textContent='3D view needs internet to load three.js.';return}
 try{const cv=$('cv'),r=new THREE.WebGLRenderer({canvas:cv,antialias:true});r.setPixelRatio(Math.min(devicePixelRatio,2));
@@ -424,12 +456,14 @@ const fx=-W/2+12,by=H/2-30-bh/2,bz=-D/2+30+bd/2;
 if(mb)box(3,bh,bd,fx-1.5,by,bz,tone(mb.name,0x20302a),{e:0x66ffaa});
 const cy=by+bh*.17,cz=bz-bd*.1;
 if(cpu&&mb)box(6,38,38,fx+3,cy,cz,0xc6ccd4,{m:.8,r:.3});
+else if(cpu){box(42,8,42,0,0,0,0x252a32,{e:0xc6ccd4,m:.8,r:.3});box(28,2,28,0,5,0,0xc6ccd4,{m:.8,r:.3})}
 if(co){const aio=co.spec.aio==='1'||/aio|liquid|\b(120|140|240|280|360|420)\s?mm/i.test(co.name),c=tone(co.name,0x2a2d33),bad=n('cool','height')>0&&n('case','coolmax')>0&&n('cool','height')>n('case','coolmax');
 if(aio){cyl(38,55,fx+35,cy,cz,bad?RED:0x15171a);cyl(32,4,fx+64,cy,cz,0xff4fa3,{em:0xff2f8f});
 box(120,27,360,-W/2+95,H/2-28,-D/2+45+180,bad?RED:c,{m:.3});
 for(let i=0;i<3;i++)cyl(55,25,-W/2+95,H/2-55,-D/2+45+60+i*120,0x101215,{em:0x221122}).rotation.set(0,0,0)}
 else{const h=n('cool','height')||155;box(h,120,80,fx+h/2+8,cy,cz,bad?RED:0x9aa3ad,{m:.7,r:.35});box(25,120,120,fx+h+14,cy,cz,0x1b1d22)}}
 if(ram){const c=tone(ram.name,0x2b2e35);[58,70].forEach(dz=>box(44,133,8,fx+22,cy,cz+dz,c,{m:.4,em:/white/i.test(ram.name)?0x111111:0}))}
+if(P('sto')){const x=mb?fx+5:0,y=mb?cy+12:0,z=mb?cz-35:0,c=tone(P('sto').name,0x252a32);box(5,22,90,x,y,z,c,{e:0x9aa0a8,m:.5});box(6,12,18,x+1,y+1,z-18,0x515965,{m:.6});box(6,12,18,x+1,y+1,z+16,0x515965,{m:.6})}
 if(gpu){const len=n('gpu','len')||320,bad=n('case','gpumax')>0&&len>n('case','gpumax');
 box(130,60,len,fx+65,by-bh*.02,-D/2+22+len/2,bad?RED:tone(gpu.name,0x2b2e35),{m:.5,e:0x888888})}
 if(psu)box(150,86,160,-W/2+100,-H/2+55,-D/2+95,0x15171a,{m:.5});
