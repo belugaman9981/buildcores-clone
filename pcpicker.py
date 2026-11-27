@@ -274,6 +274,8 @@ input,select{width:100%}label{font-size:12px;color:var(--mu);display:block;margi
 .th{width:48px;height:48px;border-radius:8px;background:#fff;border:1px solid var(--bd);object-fit:contain;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;color:#6a7380}
 .teaser{width:62px;height:54px;border:1px solid var(--bd);border-radius:8px;background:#f3f5f7;display:grid;place-items:center;overflow:hidden;flex:none}
 .teaser svg{width:100%;height:100%}.teaser img{width:100%;height:100%;object-fit:contain;background:#fff}
+.teaser-wrap{width:100px;flex:none}.teaser-wrap.th-wrap{width:80px}.photo-credit{display:block;font-size:9px;line-height:1.2;color:var(--mu);margin-top:3px}
+.teaser [hidden]{display:none}
 .teaser.th{width:48px;height:48px}.opt{min-height:70px}.opt:hover{background:color-mix(in srgb,var(--ac) 7%,var(--card))}
 .slot .nm small{display:block;color:var(--mu);font-size:12px}.slot a.buy{background:var(--ac);color:#fff;text-decoration:none;border-radius:8px;padding:6px 12px;font-size:13px}
 </style></head><body>
@@ -349,7 +351,7 @@ if(!o.length)add('warn','Pick two or more related parts to see checks.');return 
 function draw(){let t=0;['cpu','gpu'].forEach(c=>t+=(parseFloat(part(c)?.spec.tdp)||0));return t+(sel.mb?50:0)+(sel.ram?10:0)+(sel.sto?10:0)+(sel.cool?10:0)}
 function render(){
 $('slots').innerHTML=Object.entries(C).map(([k,v])=>{const p=part(k),opts=parts.filter(x=>x.cat===k);
-const th=p?teaser(p.cat,p.img,'th'):'';
+const th=p?teaser(p.cat,p.img,'th',p.name):'';
 return `<div class="slot"><b>${v[0]}</b>${th}<div class="nm ${p?'':'e'}">${p?esc(p.name)+'<small data-pr="'+k+'" style="cursor:pointer" title="Click to set price">'+(p.price?'$'+p.price.toFixed(2):'Set price')+' ✎</small>':'Not chosen'}</div>`+
 (p?`<a class="buy" href="${/^https?:/.test(p.url||'')?esc(p.url):'https://www.amazon.com/s?k='+encodeURIComponent(p.name)}" target="_blank" rel="noopener">${p.url?'Buy':'Find'}</a>`:'')+
 `<button data-ch="${k}" title="${p?'Swap':'Add'}">${p?'⇄':'+ Add'}</button>`+
@@ -361,7 +363,7 @@ $('total').textContent='$'+Object.keys(sel).reduce((a,k)=>a+(part(k)?.price||0),
 $('draw').textContent=draw()+' W';
 const ic={ok:'✓',bad:'✕',warn:'!'};
 $('checks').innerHTML=checks().map(([t,m])=>`<div class="chk ${t}"><i>${ic[t]}</i><span>${m}</span></div>`).join('');
-$('lib').innerHTML=parts.map(p=>`<div class="li">${teaser(p.cat,p.img)}<span>${C[p.cat][0]}: ${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>`:esc(p.name)}</span><button class="x" data-d="${p.id}">Delete</button></div>`).join('')||'<div style="color:var(--mu);padding-top:8px;font-size:13px">No saved parts yet.</div>';
+$('lib').innerHTML=parts.map(p=>`<div class="li">${teaser(p.cat,p.img,'',p.name)}<span>${C[p.cat][0]}: ${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>`:esc(p.name)}</span><button class="x" data-d="${p.id}">Delete</button></div>`).join('')||'<div style="color:var(--mu);padding-top:8px;font-size:13px">No saved parts yet.</div>';
 document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{const id=+b.dataset.d;parts=parts.filter(p=>p.id!==id);for(const k in sel)if(sel[k]===id)delete sel[k];save();render()})}
 $('rv').onclick=async()=>{const ks=Object.keys(sel).filter(k=>part(k));if(ks.length<2){$('rvout').textContent='Pick at least two parts first.';return}
 const desc=ks.map(k=>C[k][0]+': '+part(k).name+(part(k).url?' ('+part(k).url+')':'')+' | specs '+JSON.stringify(part(k).spec)).join('\n');
@@ -375,8 +377,12 @@ if(o===undefined)delete sel[cat];else sel[cat]=o;if(!had)parts.pop();return w>b?
 const CATS_={};let shown=[];
 async function loadCat(k){if(!CATS_[k]){try{CATS_[k]=await (await fetch('/catalog/'+k+'.json')).json()}catch(e){CATS_[k]=[]}}return CATS_[k]}
 async function openCh(cat){chCat=cat;$('mtitle').textContent='Choose a '+C[cat][0];$('msearch').value='';$('modal').classList.add('on');$('mmsg').textContent='Loading…';$('mlist').innerHTML='';await loadCat(cat);drawCh();$('msearch').focus()}
-function teaser(cat,img='',size=''){
-if(/^https?:/.test(img||''))return `<div class="teaser ${size}"><img src="${esc(img)}" alt=""></div>`;
+const PHOTOS={
+'cpu:amd ryzen 7 9800x3d':{url:'https://thumb.wikimedia.org/wikipedia/commons/thumb/2/21/Video_zum_AMD_Ryzen_7_9800X3D_%28ZMASLO%29_29.png/250px-Video_zum_AMD_Ryzen_7_9800X3D_%28ZMASLO%29_29.png',source:'https://commons.wikimedia.org/wiki/File:Video_zum_AMD_Ryzen_7_9800X3D_(ZMASLO)_29.png',author:'ZMASLO',license:'CC BY 3.0',licenseUrl:'https://creativecommons.org/licenses/by/3.0/'},
+'cpu:amd ryzen 5 5600x':{url:'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Ryzen_5_5600X_in_socket.jpg/250px-Ryzen_5_5600X_in_socket.jpg',source:'https://commons.wikimedia.org/wiki/File:Ryzen_5_5600X_in_socket.jpg',author:'Phiarc',license:'CC BY-SA 4.0',licenseUrl:'https://creativecommons.org/licenses/by-sa/4.0/'},
+'gpu:nvidia founders edition geforce rtx 4090 24gb gddr6x':{url:'https://thumb.wikimedia.org/wikipedia/commons/thumb/2/23/NVIDIA_RTX_4090_Founders_Edition_-_Nahaufnahme_%28ZMASLO%29.png/250px-NVIDIA_RTX_4090_Founders_Edition_-_Nahaufnahme_%28ZMASLO%29.png',source:'https://commons.wikimedia.org/wiki/File:NVIDIA_RTX_4090_Founders_Edition_-_Nahaufnahme_(ZMASLO).png',author:'ZMASLO',license:'CC BY 3.0',licenseUrl:'https://creativecommons.org/licenses/by/3.0/'}
+};
+function teaser(cat,img='',size='',name=''){
 const art={
 cpu:'<rect x="17" y="12" width="30" height="30" rx="3" fill="#222831" stroke="#667386" stroke-width="2"/><rect x="24" y="19" width="16" height="16" rx="2" fill="#c5a96b"/><path d="M22 8v4m8-4v4m8-4v4M22 42v4m8-4v4m8-4v4M13 18h4m-4 9h4m-4 9h4m30-18h4m-4 9h4m-4 9h4" stroke="#8b94a3" stroke-width="2"/>',
 mb:'<rect x="12" y="7" width="40" height="48" rx="3" fill="#21443a" stroke="#5d9c7d" stroke-width="2"/><rect x="22" y="18" width="19" height="19" rx="2" fill="#222831" stroke="#aab4bf"/><rect x="43" y="12" width="4" height="28" rx="1" fill="#d5b55d"/><rect x="17" y="41" width="26" height="3" fill="#c5a96b"/><circle cx="18" cy="13" r="2" fill="#bdc7d2"/><circle cx="46" cy="48" r="2" fill="#bdc7d2"/>',
@@ -387,7 +393,11 @@ psu:'<rect x="12" y="10" width="40" height="44" rx="4" fill="#252a32" stroke="#7
 case:'<path d="M20 7h27l6 5v43H20z" fill="#252a32" stroke="#778394" stroke-width="2"/><path d="M26 14h21v35H26z" fill="#3c4653" stroke="#aab4bf"/><circle cx="37" cy="28" r="8" fill="#1e252d" stroke="#66a5bd" stroke-width="2"/><circle cx="37" cy="42" r="5" fill="#1e252d" stroke="#66a5bd" stroke-width="2"/>',
 cool:'<rect x="13" y="10" width="38" height="44" rx="3" fill="#343a44" stroke="#8995a5" stroke-width="2"/><circle cx="32" cy="32" r="14" fill="#191d23" stroke="#708092" stroke-width="2"/><circle cx="32" cy="32" r="3" fill="#c5a96b"/><path d="M32 18v11m12 3H33m-1 14V34m-12-2h10" stroke="#8a97a8" stroke-width="2"/>'
 };
-return `<div class="teaser ${size}"><svg viewBox="0 0 64 64" aria-hidden="true">${art[cat]||art.mb}</svg></div>`
+const photo=PHOTOS[cat+':'+name.trim().toLowerCase()],url=/^https?:/.test(img||'')?img:photo?.url;
+const svg=`<svg viewBox="0 0 64 64" aria-hidden="true"${url?' hidden':''}>${art[cat]||art.mb}</svg>`;
+if(!url)return `<div class="teaser ${size}" title="Illustration; product photo unavailable">${svg}</div>`;
+const credit=photo&&url===photo.url?`<small class="photo-credit">Photo: <a href="${esc(photo.source)}" target="_blank" rel="noopener">${esc(photo.author)}</a> · <a href="${esc(photo.licenseUrl)}" target="_blank" rel="noopener">${esc(photo.license)}</a></small>`:'';
+return `<div class="teaser-wrap ${size?'th-wrap':''}"><div class="teaser ${size}"><img src="${esc(url)}" alt="" loading="lazy" onerror="this.hidden=true;this.nextElementSibling.hidden=false;this.parentElement.title='Photo could not be loaded'">${svg}</div>${credit}</div>`
 }
 let previewRestore=null;
 function clearPreview(){if(!previewRestore)return;const restore=previewRestore;previewRestore=null;restore()}
@@ -408,7 +418,7 @@ const has=nm=>q.every(t=>nm.toLowerCase().includes(t));
 const mine=parts.filter(x=>x.cat===cat&&has(x.name));
 const items=(CATS_[cat]||[]).filter(x=>(!yr||x.y>=yr)&&has(x.n)).sort((a,b)=>b.y-a.y||a.n.localeCompare(b.n));
 const info=(sp)=>esc(Object.entries(sp).filter(e=>e[1]&&!/^(dw|dh|dd|aio)$/.test(e[0])).map(e=>e[0]+' '+e[1]).join(', '));
-const row=(name,sub,st,tag,img='')=>`<div class="opt" data-preview="${tag}">${teaser(cat,img)}<div class="t">${esc(name)}<small>${sub}</small></div><span class="badge ${st}">${lab[st]}</span><button class="p" data-pick="${tag}">Use</button></div>`;
+const row=(name,sub,st,tag,img='')=>`<div class="opt" data-preview="${tag}">${teaser(cat,img,'',name)}<div class="t">${esc(name)}<small>${sub}</small></div><span class="badge ${st}">${lab[st]}</span><button class="p" data-pick="${tag}">Use</button></div>`;
 let html=mine.map(p=>row(p.name,(p.price?'$'+p.price.toFixed(2)+' · ':'')+info(p.spec)+' · saved',status(cat,p),'p:'+p.id,p.img)).join('');
 shown=[];let n=0;
 for(const x of items){const st=status(cat,{id:'tmp',cat,name:x.n,price:0,spec:x.s});if(fit&&st==='bad')continue;n++;
@@ -417,7 +427,8 @@ $('mlist').innerHTML=html||'<div style="color:var(--mu);padding:8px 0">Nothing m
 $('mmsg').textContent=(CATS_[cat]||[]).length?`${n} matches${n>60?' (showing 60, search to narrow)':''} · Hover a part to preview it in 3D.`:'Catalog is empty. Run: python build_catalog.py'}
  $('mlist').onpointerover=e=>{const row=e.target.closest('.opt[data-preview]');if(row&&!row.contains(e.relatedTarget))previewItem(row.dataset.preview)};
  $('mlist').onpointerout=e=>{const row=e.target.closest('.opt[data-preview]');if(row&&!row.contains(e.relatedTarget))clearPreview()};
-['msearch','myear','mfit'].forEach(i=>{$(i).oninput=drawCh;$(i).onchange=drawCh});
+$('msearch').oninput=drawCh;
+['myear','mfit'].forEach(i=>$(i).onchange=drawCh);
 $('mlist').onclick=e=>{const b=e.target.closest('[data-pick]');if(!b)return;clearPreview();const[t,v]=b.dataset.pick.split(':');
 if(t==='p')sel[chCat]=+v;else{const x=shown[+v],p={id:Date.now(),cat:chCat,name:x.n,price:0,url:'',img:x.img||'',spec:x.s};parts.push(p);sel[chCat]=p.id}
 save();$('modal').classList.remove('on');render()};
