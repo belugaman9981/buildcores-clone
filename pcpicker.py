@@ -1,6 +1,6 @@
 """BuildPicker (local). Run: python buildpicker.py  ->  http://127.0.0.1:8000
 Needs env var DEEPSEEK_API_KEY. Uses only the standard library."""
-import traceback, json, os, re, urllib.parse, urllib.request, urllib.error
+import base64, datetime, traceback, json, os, re, urllib.parse, urllib.request, urllib.error
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -23,7 +23,33 @@ def strip(html):
 
 
 def search(q, n=5):
-    """DuckDuckGo HTML search -> [(url, title, snippet)]. Returns [] if blocked."""
+    """Web search -> [(url, title, snippet)]. DuckDuckGo, then Bing if that returns nothing."""
+    return _ddg(q, n) or _bing(q, n)
+
+
+def _bing(q, n=5):
+    try:
+        html = http_get("https://www.bing.com/search?setlang=en&q=" + urllib.parse.quote(q))
+    except Exception:
+        return []
+    out = []
+    for m in re.finditer(r'<li class="b_algo".*?<h2[^>]*><a href="([^"]+)"[^>]*>(.*?)</a></h2>(.*?)</li>', html, re.S):
+        href = m.group(1)
+        u = re.search(r"[?&]u=a1([^&]+)", href)
+        if u:
+            try:
+                b = u.group(1)
+                href = base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)).decode()
+            except Exception:
+                pass
+        sn = re.search(r"<p[^>]*>(.*?)</p>", m.group(3), re.S)
+        out.append((href, strip(m.group(2)), strip(sn.group(1)) if sn else ""))
+        if len(out) >= n:
+            break
+    return out
+
+
+def _ddg(q, n=5):
     try:
         html = http_get("https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(q))
     except Exception:
@@ -114,17 +140,30 @@ def review(desc):
         "\n\nWEB SNIPPETS:\n" + "\n".join(ctx)[:12000])
 
 
-def suggest(cat, fields, build):
+def suggest(cat, fields, build, tier=""):
+    today = datetime.date.today()
+    tiers = {"budget": "budget (cheapest good value)", "mid": "mid-range", "high": "high-end",
+             "flagship": "flagship / best money can buy"}
+    tier_txt = tiers.get(tier, "any budget, but lean toward what people actually buy new right now")
     ctx = []
-    qs = [f"best {cat} compatible with {build} 2026", f"best {cat} for {build} buying guide"] if build else [f"best {cat} 2026", f"best value {cat} 2026"]
+    base = f"best {cat} {today.year}"
+    qs = [f"{base} {build[:150]}" if build else base, f"{cat} newest generation {today.year} review"]
+    if tier in tiers:
+        qs.append(f"best {tier} {cat} {today.year}")
     for q in qs:
-        ctx += [f"{t}: {s}" for _, t, s in search(q, 5)]
+        ctx += [f"{t}: {s}" for _, t, s in search(q, 6)]
+    if not ctx:
+        raise ValueError("Web search returned nothing (probably blocked right now), so I won't guess from "
+                         "old data. Try again in a minute, or add the part by pasting a name.")
     text = chat(
-        f"Suggest up to 6 real {cat} products that are currently sold and fit this build: {build or 'no other parts chosen yet'}.\n"
-        "Use the web snippets and your own knowledge. Return ONLY a JSON array of objects with keys: name, "
-        "price (USD number or empty string), and these spec keys: " + "; ".join(fields) +
-        ". Numbers without units; socket like AM5; form as ATX, mATX or ITX. Leave a spec empty if unsure. "
-        "Don't invent products.\n\nWEB SNIPPETS:\n" + "\n".join(ctx)[:10000])
+        f"Today is {today.isoformat()}. Suggest up to 6 {cat} products that are CURRENT generation and on sale "
+        f"now. Tier: {tier_txt}. Build so far: {build or 'nothing else chosen yet'}.\n"
+        "Rules: base picks on the web snippets below; prefer the newest generation they mention and skip "
+        "anything a generation or more out of date unless the tier is budget. Must be compatible with the "
+        "build above (same socket, memory type, size). Don't invent products or specs. Return ONLY a JSON "
+        "array of objects with keys: name, price (USD number or empty string), and these spec keys: "
+        + "; ".join(fields) + ". Numbers without units; socket like AM5; form as ATX, mATX or ITX. Leave a "
+        "spec empty if the snippets don't support it.\n\nWEB SNIPPETS:\n" + "\n".join(ctx)[:12000])
     m = re.search(r"\[.*\]", text, re.S)
     if not m:
         raise ValueError("Model didn't return a list: " + text[:200])
@@ -153,7 +192,7 @@ class H(BaseHTTPRequestHandler):
             elif self.path == "/api/review":
                 out = {"text": review(data["desc"])}
             elif self.path == "/api/suggest":
-                out = suggest(data["cat"], data["fields"], data.get("build", ""))
+                out = suggest(data["cat"], data["fields"], data.get("build", ""), data.get("tier", ""))
             else:
                 return self._send(404, json.dumps({"error": "not found"}))
             self._send(200, json.dumps(out))
@@ -226,7 +265,8 @@ input,select{width:100%}label{font-size:12px;color:var(--mu);display:block;margi
 <div style="margin-top:10px"><button class="p" id="add">Save part</button></div>
 <div class="lib" id="lib"></div></div></div></div>
 <div id="modal"><div id="mbox"><div style="display:flex;justify-content:space-between;align-items:center"><h2 id="mtitle" style="margin:0"></h2><button class="x" id="mclose">Close</button></div>
-<div id="mlist"></div><button class="p" id="mfind" style="margin-top:10px;width:100%">Find options on the web</button><div id="mmsg" style="color:var(--mu);font-size:13px;margin-top:8px"></div></div></div>
+<div id="mlist"></div><select id="mtier" style="margin-top:10px"><option value="">Any budget</option><option value="budget">Budget</option><option value="mid">Mid-range</option><option value="high">High-end</option><option value="flagship">Flagship</option></select>
+<button class="p" id="mfind" style="margin-top:8px;width:100%">Find options on the web</button><div id="mmsg" style="color:var(--mu);font-size:13px;margin-top:8px"></div></div></div>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <script>
@@ -308,7 +348,7 @@ $('mclose').onclick=()=>$('modal').classList.remove('on');
 $('modal').onclick=e=>{if(e.target.id==='modal')$('modal').classList.remove('on')};
 $('mfind').onclick=async()=>{const cat=chCat,b=$('mfind');b.disabled=true;b.textContent='Searching the web…';$('mmsg').textContent='';
 const build=Object.keys(sel).filter(k=>k!==cat&&part(k)).map(k=>C[k][0]+': '+part(k).name+' '+JSON.stringify(part(k).spec)).join('; ');
-try{const r=await api('/api/suggest',{cat:C[cat][0],fields:C[cat][1].map(k=>k+' ('+L[k]+')'),build});
+try{const r=await api('/api/suggest',{cat:C[cat][0],fields:C[cat][1].map(k=>k+' ('+L[k]+')'),build,tier:$('mtier').value});
 sugg=(Array.isArray(r)?r:[]).filter(x=>x&&x.name).map((x,i)=>({id:Date.now()+i,cat,name:String(x.name),price:parseFloat(x.price)||0,url:'',spec:Object.fromEntries(C[cat][1].map(k=>[k,x[k]==null?'':String(x[k])]))}));
 $('mmsg').textContent=sugg.length?'Check specs before buying; web results can be wrong.':'Nothing found. Try again or add a part by hand.';drawCh()}
 catch(e){$('mmsg').textContent='Search failed: '+e.message}b.disabled=false;b.textContent='Find options on the web'};
