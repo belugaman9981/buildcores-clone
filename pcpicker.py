@@ -1,6 +1,6 @@
 """BuildPicker (local). Run: python buildpicker.py  ->  http://127.0.0.1:8000
 Needs env var DEEPSEEK_API_KEY. Uses only the standard library."""
-import json, os, re, urllib.parse, urllib.request, urllib.error
+import traceback, json, os, re, urllib.parse, urllib.request, urllib.error
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -158,12 +158,14 @@ class H(BaseHTTPRequestHandler):
                 return self._send(404, json.dumps({"error": "not found"}))
             self._send(200, json.dumps(out))
         except urllib.error.HTTPError as e:
+            traceback.print_exc()
             self._send(502, json.dumps({"error": f"API {e.code}: {e.read().decode()[:300]}"}))
         except Exception as e:
+            traceback.print_exc()
             self._send(500, json.dumps({"error": str(e)}))
 
-    def log_message(self, *a):
-        pass
+    def log_message(self, fmt, *a):
+        print("request:", fmt % a)
 
 
 PAGE = r"""<!DOCTYPE html>
