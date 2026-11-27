@@ -199,10 +199,15 @@ input,select{width:100%}label{font-size:12px;color:var(--mu);display:block;margi
 #mbox{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;width:min(680px,100%);max-height:85vh;overflow:auto}
 .opt{display:flex;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid var(--bd)}.opt .t{flex:1;min-width:0}.opt small{color:var(--mu);display:block}
 .badge{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--bd);white-space:nowrap}.badge.ok{color:var(--ok)}.badge.bad{color:var(--bad)}.badge.unk{color:var(--mu)}
+.view{padding:0;height:min(60vh,520px);position:relative;overflow:hidden;background:#0e0f12}#cv{width:100%;height:100%;display:block}
+#vmsg{position:absolute;left:12px;bottom:10px;color:#8b94a3;font-size:12px;pointer-events:none}
+.th{width:48px;height:48px;border-radius:8px;background:#fff;border:1px solid var(--bd);object-fit:contain;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;color:#6a7380}
+.slot .nm small{display:block;color:var(--mu);font-size:12px}.slot a.buy{background:var(--ac);color:#fff;text-decoration:none;border-radius:8px;padding:6px 12px;font-size:13px}
 </style></head><body>
 <div style="max-width:1100px;margin:auto"><h1>BuildPicker</h1>
 <div class="sub">Paste an Amazon link, ASIN or part name. It searches the web and fills in the specs.</div></div>
 <div class="grid">
+<div class="card view" style="grid-column:1/-1"><canvas id="cv"></canvas><div id="vmsg"></div></div>
 <div class="card"><h2>Your build</h2><div id="slots"></div>
 <div class="tot"><span>Total</span><span id="total">$0.00</span></div>
 <div class="tot" style="font-weight:400;color:var(--mu)"><span>Estimated draw</span><span id="draw">0 W</span></div></div>
@@ -216,11 +221,14 @@ input,select{width:100%}label{font-size:12px;color:var(--mu);display:block;margi
 <div class="w"><label>Amazon link, ASIN or part name</label><input id="q" placeholder="https://www.amazon.com/dp/B0BTZB7F88"></div>
 <div class="w"><button class="p" id="look" style="width:100%">Look up on the web</button></div>
 <div class="w"><label>Name</label><input id="name"></div>
+<div class="w"><label>Image URL (optional: right-click the listing photo, copy image address)</label><input id="img"></div>
 </div><div class="row" id="specs"></div>
 <div style="margin-top:10px"><button class="p" id="add">Save part</button></div>
 <div class="lib" id="lib"></div></div></div></div>
 <div id="modal"><div id="mbox"><div style="display:flex;justify-content:space-between;align-items:center"><h2 id="mtitle" style="margin:0"></h2><button class="x" id="mclose">Close</button></div>
 <div id="mlist"></div><button class="p" id="mfind" style="margin-top:10px;width:100%">Find options on the web</button><div id="mmsg" style="color:var(--mu);font-size:13px;margin-top:8px"></div></div></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <script>
 const C={cpu:['CPU',['socket','tdp']],mb:['Motherboard',['socket','ram','form']],ram:['Memory',['ram']],gpu:['GPU',['len','tdp']],sto:['Storage',[]],psu:['PSU',['watts']],case:['Case',['form','gpumax','coolmax']],cool:['Cooler',['socket','height']]};
 const L={socket:'Socket (cooler: comma list)',tdp:'Power draw (W)',ram:'Memory type (DDR4/DDR5)',form:'Size (ATX/mATX/ITX)',len:'Length (mm)',watts:'Wattage (W)',gpumax:'Max GPU length (mm)',coolmax:'Max cooler height (mm)',height:'Height (mm)'};
@@ -242,8 +250,8 @@ catch(e){alert('Lookup failed: '+e.message)}b.disabled=false;b.textContent='Look
 $('add').onclick=()=>{const name=$('name').value.trim()||$('q').value.trim();if(!name)return;const spec={};
 document.querySelectorAll('#specs input').forEach(i=>spec[i.dataset.k]=i.value.trim());
 const q=$('q').value.trim();
-parts.push({id:Date.now(),cat:$('cat').value,name,price:parseFloat($('price').value)||0,url:/^https?:/.test(q)?q:'',spec});
-['name','price','q'].forEach(i=>$(i).value='');fields();save();render()};
+parts.push({id:Date.now(),cat:$('cat').value,name,price:parseFloat($('price').value)||0,url:/^https?:/.test(q)?q:'',img:$('img').value.trim(),spec});
+['name','price','q','img'].forEach(i=>$(i).value='');fields();save();render()};
 const part=c=>parts.find(p=>p.id===sel[c]);
 function checks(){const o=[],g=c=>part(c),n=(c,k)=>parseFloat(g(c)?.spec[k])||0,add=(t,m)=>o.push([t,m]);
 const cpu=g('cpu'),mb=g('mb'),ram=g('ram'),gpu=g('gpu'),psu=g('psu'),cs=g('case'),co=g('cool');
@@ -265,9 +273,11 @@ if(!o.length)add('warn','Pick two or more related parts to see checks.');return 
 function draw(){let t=0;['cpu','gpu'].forEach(c=>t+=(parseFloat(part(c)?.spec.tdp)||0));return t+(sel.mb?50:0)+(sel.ram?10:0)+(sel.sto?10:0)+(sel.cool?10:0)}
 function render(){
 $('slots').innerHTML=Object.entries(C).map(([k,v])=>{const p=part(k),opts=parts.filter(x=>x.cat===k);
-return `<div class="slot"><b>${v[0]}</b><div class="nm ${p?'':'e'}">${p?esc(p.name):'Not chosen'}</div>`+
-`<button data-ch="${k}">${p?'Change':'Choose'}</button>`+
-(p?`<span>$${p.price.toFixed(2)}</span><button class="x" data-r="${k}">✕</button>`:'')+`</div>`}).join('');
+const th=p?(/^https?:/.test(p.img||'')?`<img class="th" src="${esc(p.img)}" alt="">`:`<div class="th">${v[0].slice(0,4)}</div>`):'';
+return `<div class="slot"><b>${v[0]}</b>${th}<div class="nm ${p?'':'e'}">${p?esc(p.name)+'<small>$'+p.price.toFixed(2)+'</small>':'Not chosen'}</div>`+
+(p&&/^https?:/.test(p.url||'')?`<a class="buy" href="${esc(p.url)}" target="_blank" rel="noopener">Buy</a>`:'')+
+`<button data-ch="${k}" title="${p?'Swap':'Add'}">${p?'⇄':'+ Add'}</button>`+
+(p?`<button class="x" data-r="${k}" title="Remove">✕</button>`:'')+`</div>`}).join('');
 document.querySelectorAll('[data-ch]').forEach(b=>b.onclick=()=>openCh(b.dataset.ch));
 document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{delete sel[b.dataset.r];save();render()});
 $('total').textContent='$'+Object.keys(sel).reduce((a,k)=>a+(part(k)?.price||0),0).toFixed(2);
@@ -302,6 +312,50 @@ try{const r=await api('/api/suggest',{cat:C[cat][0],fields:C[cat][1].map(k=>k+' 
 sugg=(Array.isArray(r)?r:[]).filter(x=>x&&x.name).map((x,i)=>({id:Date.now()+i,cat,name:String(x.name),price:parseFloat(x.price)||0,url:'',spec:Object.fromEntries(C[cat][1].map(k=>[k,x[k]==null?'':String(x[k])]))}));
 $('mmsg').textContent=sugg.length?'Check specs before buying; web results can be wrong.':'Nothing found. Try again or add a part by hand.';drawCh()}
 catch(e){$('mmsg').textContent='Search failed: '+e.message}b.disabled=false;b.textContent='Find options on the web'};
+let R=null;const S=.01;
+function init3d(){if(!window.THREE||!THREE.OrbitControls){$('vmsg').textContent='3D view needs internet to load three.js.';return}
+try{const cv=$('cv'),r=new THREE.WebGLRenderer({canvas:cv,antialias:true});r.setPixelRatio(Math.min(devicePixelRatio,2));
+const sc=new THREE.Scene();sc.background=new THREE.Color(0x0e0f12);
+const cam=new THREE.PerspectiveCamera(40,1,.1,200);cam.position.set(9,3.5,10);
+const ct=new THREE.OrbitControls(cam,cv);ct.enableDamping=true;
+sc.add(new THREE.HemisphereLight(0xffffff,0x30303c,.9));
+const d=new THREE.DirectionalLight(0xffffff,.9);d.position.set(6,10,8);sc.add(d);
+const d2=new THREE.DirectionalLight(0x88aaff,.4);d2.position.set(-8,3,-6);sc.add(d2);
+const g=new THREE.Group();sc.add(g);const grid=new THREE.GridHelper(40,40,0x2a2f38,0x1c2027);sc.add(grid);
+const fit=()=>{const w=cv.clientWidth,h=cv.clientHeight;if(!w||!h)return;r.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()};
+new ResizeObserver(fit).observe(cv);fit();
+(function loop(){requestAnimationFrame(loop);ct.update();r.render(sc,cam)})();
+R={g,grid}}catch(e){$('vmsg').textContent='3D unavailable: '+e.message}}
+function tone(n,def){n=(n||'').toLowerCase();return /white|ice|snow/.test(n)?0xe9ecef:/black|noir/.test(n)?0x1b1d22:/pink/.test(n)?0xe86aa8:/silver|gr[ae]y/.test(n)?0x9aa0a8:def}
+function box(w,h,d,x,y,z,color,o={}){const m=new THREE.Mesh(new THREE.BoxGeometry(w*S,h*S,d*S),new THREE.MeshStandardMaterial({color,metalness:o.m??.3,roughness:o.r??.55,transparent:!!o.t,opacity:o.t||1,emissive:o.em||0x000000}));
+m.position.set(x*S,y*S,z*S);R.g.add(m);
+if(o.e){const l=new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry),new THREE.LineBasicMaterial({color:o.e,transparent:true,opacity:.55}));l.position.copy(m.position);R.g.add(l)}return m}
+function cyl(r,h,x,y,z,color,o={}){const m=new THREE.Mesh(new THREE.CylinderGeometry(r*S,r*S,h*S,40),new THREE.MeshStandardMaterial({color,metalness:.4,roughness:.4,emissive:o.em||0x000000}));
+m.rotation.z=Math.PI/2;m.position.set(x*S,y*S,z*S);R.g.add(m);return m}
+function draw3d(){if(!R){init3d();if(!R)return}
+while(R.g.children.length){const c=R.g.children.pop();if(c.geometry)c.geometry.dispose()}
+const P=c=>part(c),n=(c,k)=>parseFloat(P(c)?.spec[k])||0,RED=0xd92d3a;
+const cs=P('case'),mb=P('mb'),cpu=P('cpu'),co=P('cool'),ram=P('ram'),gpu=P('gpu'),psu=P('psu');
+const form=cs?.spec.form||mb?.spec.form||'ATX';
+const [W,H,D]={ATX:[230,470,460],mATX:[215,400,400],ITX:[190,340,360]}[form]||[230,470,460];
+R.grid.position.y=(-H/2-8)*S;
+if(cs){const c=tone(cs.name,0x555b66);box(W,H,D,0,0,0,c,{t:.13,e:c===0x1b1d22?0x777777:0xcfd4da,m:.1});box(W,8,D,0,-H/2,0,c,{m:.2});box(6,H,D,-W/2,0,0,c,{m:.2})}
+const [bh,bd]={ATX:[305,244],mATX:[244,244],ITX:[170,170]}[mb?.spec.form||form]||[305,244];
+const fx=-W/2+12,by=H/2-30-bh/2,bz=-D/2+30+bd/2;
+if(mb)box(3,bh,bd,fx-1.5,by,bz,tone(mb.name,0x20302a),{e:0x66ffaa});
+const cy=by+bh*.17,cz=bz-bd*.1;
+if(cpu&&mb)box(6,38,38,fx+3,cy,cz,0xc6ccd4,{m:.8,r:.3});
+if(co){const aio=/aio|liquid|\b(120|140|240|280|360|420)\s?mm/i.test(co.name),c=tone(co.name,0x2a2d33),bad=n('cool','height')>0&&n('case','coolmax')>0&&n('cool','height')>n('case','coolmax');
+if(aio){cyl(38,55,fx+35,cy,cz,bad?RED:0x15171a);cyl(32,4,fx+64,cy,cz,0xff4fa3,{em:0xff2f8f});
+box(120,27,360,-W/2+95,H/2-28,-D/2+45+180,bad?RED:c,{m:.3});
+for(let i=0;i<3;i++)cyl(55,25,-W/2+95,H/2-55,-D/2+45+60+i*120,0x101215,{em:0x221122}).rotation.set(0,0,0)}
+else{const h=n('cool','height')||155;box(h,120,80,fx+h/2+8,cy,cz,bad?RED:0x9aa3ad,{m:.7,r:.35});box(25,120,120,fx+h+14,cy,cz,0x1b1d22)}}
+if(ram){const c=tone(ram.name,0x2b2e35);[58,70].forEach(dz=>box(44,133,8,fx+22,cy,cz+dz,c,{m:.4,em:/white/i.test(ram.name)?0x111111:0}))}
+if(gpu){const len=n('gpu','len')||320,bad=n('case','gpumax')>0&&len>n('case','gpumax');
+box(130,60,len,fx+65,by-bh*.02,-D/2+22+len/2,bad?RED:tone(gpu.name,0x2b2e35),{m:.5,e:0x888888})}
+if(psu)box(150,86,160,-W/2+100,-H/2+55,-D/2+95,0x15171a,{m:.5});
+$('vmsg').textContent=(cs||mb||cpu||co||ram||gpu||psu)?'Drag to rotate, scroll to zoom. Generic models sized from your specs; red means it won’t fit.':'Pick parts to see them here.'}
+const _render=render;render=function(){_render();draw3d()};
 render();
 </script></body></html>"""
 
