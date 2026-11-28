@@ -6,7 +6,7 @@ Or from a local clone:   python build_catalog.py --dir path/to/buildcores-open-d
 Data: BuildCores OpenDB, CC BY-NC-SA 4.0 (non-commercial use, give credit).
 https://github.com/buildcores/buildcores-open-db
 """
-import io, json, os, re, sys, urllib.request, zipfile
+import io, json, os, re, sys, tempfile, time, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get("CATALOG_DIR", os.path.join(HERE, "catalog"))
@@ -75,6 +75,28 @@ def records():
             yield rev[m.group(1)], json.loads(z.read(name))
 
 
+def write_json(path, items):
+    """Write the whole file in one go, retrying. Some drives (cloud-synced or external, e.g. G:) fail
+    with 'OSError 22' on many small writes or while a sync tool has the file locked."""
+    data = json.dumps(items, separators=(",", ":")).encode("utf-8")
+    tmp = path + ".new"
+    last = None
+    for _ in range(5):
+        try:
+            with open(tmp, "wb") as f:
+                f.write(data)
+            os.replace(tmp, path)  # old file stays intact until the new one is fully written
+            return
+        except OSError as e:
+            last = e
+            time.sleep(1.5)
+    fb = os.path.join(tempfile.gettempdir(), os.path.basename(path))
+    with open(fb, "wb") as f:
+        f.write(data)
+    raise SystemExit(f"Couldn't write {path} ({last}). Saved a good copy to {fb}: copy it into the "
+                     f"catalog folder yourself, or set CATALOG_DIR to a folder on your C: drive.")
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     out = {k: [] for k in CATS}
@@ -87,8 +109,7 @@ def main():
         out[k].append({"id": d.get("opendb_id"), "n": name, "y": md.get("releaseYear") or 0,
                        "m": md.get("manufacturer") or "", "c": ", ".join(d.get("color") or []), "s": s})
     for k, items in out.items():
-        with open(os.path.join(OUT, k + ".json"), "w", encoding="utf-8") as f:
-            json.dump(items, f, separators=(",", ":"))
+        write_json(os.path.join(OUT, k + ".json"), items)
         print(f"{k}: {len(items)} parts")
     print("Done. Catalog written to", OUT)
 
