@@ -272,11 +272,11 @@ input,select{width:100%}label{font-size:12px;color:var(--mu);display:block;margi
 .view{padding:0;height:min(60vh,520px);position:relative;overflow:hidden;background:#0e0f12}#cv{width:100%;height:100%;display:block}
 #vmsg{position:absolute;left:12px;bottom:10px;color:#8b94a3;font-size:12px;pointer-events:none}
 .th{width:48px;height:48px;border-radius:8px;background:#fff;border:1px solid var(--bd);object-fit:contain;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;color:#6a7380}
-.teaser{width:62px;height:54px;border:1px solid var(--bd);border-radius:8px;background:#f3f5f7;display:grid;place-items:center;overflow:hidden;flex:none}
+.teaser{width:84px;height:72px;border:1px solid var(--bd);border-radius:8px;background:#f3f5f7;display:grid;place-items:center;overflow:hidden;flex:none}
 .teaser svg{width:100%;height:100%}.teaser img{width:100%;height:100%;object-fit:contain;background:#fff}
 .teaser-wrap{width:100px;flex:none}.teaser-wrap.th-wrap{width:80px}.photo-credit{display:block;font-size:9px;line-height:1.2;color:var(--mu);margin-top:3px}
 .teaser [hidden]{display:none}
-.teaser.th{width:48px;height:48px}.opt{min-height:70px}.opt:hover{background:color-mix(in srgb,var(--ac) 7%,var(--card))}
+.teaser.th{width:64px;height:56px}.teaser img.t3{background:#2a2f39}.opt{min-height:86px}.opt:hover{background:color-mix(in srgb,var(--ac) 7%,var(--card))}
 .slot .nm small{display:block;color:var(--mu);font-size:12px}.slot a.buy{background:var(--ac);color:#fff;text-decoration:none;border-radius:8px;padding:6px 12px;font-size:13px}
 .price-link{font-size:12px;white-space:normal;overflow-wrap:anywhere}
 </style></head><body>
@@ -353,7 +353,7 @@ if(!o.length)add('warn','Pick two or more related parts to see checks.');return 
 function draw(){let t=0;['cpu','gpu'].forEach(c=>t+=(parseFloat(part(c)?.spec.tdp)||0));return t+(sel.mb?50:0)+(sel.ram?10:0)+(sel.sto?10:0)+(sel.cool?10:0)}
 function render(){
 $('slots').innerHTML=Object.entries(C).map(([k,v])=>{const p=part(k),opts=parts.filter(x=>x.cat===k);
-const th=p?teaser(p.cat,p.img,'th',p.name):'';
+const th=p?teaser(p.cat,p.img,'th',p.name,p.spec):'';
 return `<div class="slot"><b>${v[0]}</b>${th}<div class="nm ${p?'':'e'}">${p?esc(p.name)+'<small data-pr="'+k+'" style="cursor:pointer" title="Click to set price">'+(p.price?'$'+p.price.toFixed(2):'Set price')+' ✎</small><small>'+comparePrices(p.name)+'</small>':'Not chosen'}</div>`+
 (p?`<a class="buy" href="${/^https?:/.test(p.url||'')?esc(p.url):'https://www.amazon.com/s?k='+encodeURIComponent(p.name)}" target="_blank" rel="noopener">${p.url?'Buy':'Find'}</a>`:'')+
 `<button data-ch="${k}" title="${p?'Swap':'Add'}">${p?'⇄':'+ Add'}</button>`+
@@ -365,7 +365,7 @@ $('total').textContent='$'+Object.keys(sel).reduce((a,k)=>a+(part(k)?.price||0),
 $('draw').textContent=draw()+' W';
 const ic={ok:'✓',bad:'✕',warn:'!'};
 $('checks').innerHTML=checks().map(([t,m])=>`<div class="chk ${t}"><i>${ic[t]}</i><span>${m}</span></div>`).join('');
-$('lib').innerHTML=parts.map(p=>`<div class="li">${teaser(p.cat,p.img,'',p.name)}<span>${C[p.cat][0]}: ${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>`:esc(p.name)}</span><button class="x" data-d="${p.id}">Delete</button></div>`).join('')||'<div style="color:var(--mu);padding-top:8px;font-size:13px">No saved parts yet.</div>';
+$('lib').innerHTML=parts.map(p=>`<div class="li">${teaser(p.cat,p.img,'',p.name,p.spec)}<span>${C[p.cat][0]}: ${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>`:esc(p.name)}</span><button class="x" data-d="${p.id}">Delete</button></div>`).join('')||'<div style="color:var(--mu);padding-top:8px;font-size:13px">No saved parts yet.</div>';
 document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{const id=+b.dataset.d;parts=parts.filter(p=>p.id!==id);for(const k in sel)if(sel[k]===id)delete sel[k];save();render()})}
 $('rv').onclick=async()=>{const ks=Object.keys(sel).filter(k=>part(k));if(ks.length<2){$('rvout').textContent='Pick at least two parts first.';return}
 const desc=ks.map(k=>C[k][0]+': '+part(k).name+(part(k).url?' ('+part(k).url+')':'')+' | specs '+JSON.stringify(part(k).spec)).join('\n');
@@ -384,7 +384,78 @@ const PHOTOS={
 'cpu:amd ryzen 5 5600x':{url:'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Ryzen_5_5600X_in_socket.jpg/250px-Ryzen_5_5600X_in_socket.jpg',source:'https://commons.wikimedia.org/wiki/File:Ryzen_5_5600X_in_socket.jpg',author:'Phiarc',license:'CC BY-SA 4.0',licenseUrl:'https://creativecommons.org/licenses/by-sa/4.0/'},
 'gpu:nvidia founders edition geforce rtx 4090 24gb gddr6x':{url:'https://thumb.wikimedia.org/wikipedia/commons/thumb/2/23/NVIDIA_RTX_4090_Founders_Edition_-_Nahaufnahme_%28ZMASLO%29.png/250px-NVIDIA_RTX_4090_Founders_Edition_-_Nahaufnahme_%28ZMASLO%29.png',source:'https://commons.wikimedia.org/wiki/File:NVIDIA_RTX_4090_Founders_Edition_-_Nahaufnahme_(ZMASLO).png',author:'ZMASLO',license:'CC BY 3.0',licenseUrl:'https://creativecommons.org/licenses/by/3.0/'}
 };
-function teaser(cat,img='',size='',name=''){
+const TH3={r:null,sc:null,cam:null,c:{}};
+const tm=(c,o={})=>new THREE.MeshStandardMaterial({color:c,metalness:(o.m??.4)*.55,roughness:o.r??.5,emissive:o.em||0,transparent:!!o.t,opacity:o.t||1});
+function tb(g,w,h,d,x,y,z,c,o){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),tm(c,o));m.position.set(x,y,z);g.add(m);return m}
+function tc(g,r,h,x,y,z,c,o,rot){const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,28),tm(c,o));m.position.set(x,y,z);if(rot)m.rotation.set(rot[0],rot[1],rot[2]);g.add(m);return m}
+function tfan(g,x,y,z,r,acc){const f=new THREE.Group();
+const bk=new THREE.Mesh(new THREE.CircleGeometry(r,32),tm(0x0d0e11,{m:.2}));f.add(bk);
+const rg=new THREE.Mesh(new THREE.TorusGeometry(r,r*.07,8,36),tm(0x07080a));rg.position.z=.02;f.add(rg);
+for(let i=0;i<9;i++){const a=i*Math.PI*2/9,b=tb(f,r*.55,r*.17,.04,Math.cos(a)*r*.58,Math.sin(a)*r*.58,.06,0x1b1e24,{m:.2});b.rotation.z=a+.9}
+tc(f,r*.27,.1,0,0,.08,acc||0x23272e,{em:acc?0x222222:0},[Math.PI/2,0,0]);
+f.position.set(x,y,z);g.add(f);return f}
+const th3B={
+cpu(n){const g=new THREE.Group(),amd=/amd|ryzen|threadripper|epyc/i.test(n);
+tb(g,4,.18,4,0,0,0,0x1f5a46,{m:.1,r:.7});tb(g,3,.24,3,0,.2,0,0xcfd3da,{m:.9,r:.28});tb(g,2.2,.03,.14,0,.34,-.9,amd?0xe8702a:0x2f7bff,{em:amd?0x883300:0x113388});
+for(let i=0;i<10;i++){const p=-1.8+i*.4;[1.85,-1.85].forEach(e=>{tb(g,.18,.02,.14,p,.1,e,0xd5b55d,{m:.8});tb(g,.14,.02,.18,e,.1,p,0xd5b55d,{m:.8})})}return g},
+mb(n,s){const g=new THREE.Group(),f=s.form||'ATX',X=f==='ITX'?17:24.4,Z={ATX:30.5,EATX:33,mATX:24.4,ITX:17}[f]||30.5,pc=tone(n,0x1d2b27);
+tb(g,X,.16,Z,0,0,0,pc,{m:.1,r:.6});const sx=-X*.1,sz=-Z*.18;
+tb(g,5.6,.3,5.6,sx,.23,sz,0xcfd3d9,{m:.8,r:.3});tb(g,4.4,.34,4.4,sx,.25,sz,0x2b2f36);
+tb(g,9,.9,1.6,sx,.5,sz-4.6,0x353a43,{m:.6});tb(g,1.6,.9,9,sx-4.6,.5,sz,0x353a43,{m:.6});
+tb(g,X*.5,1.8,2.6,-X*.2,.9,-Z/2+1.5,0x444a55,{m:.7});
+const k=f==='ITX'?2:4;for(let i=0;i<k;i++)tb(g,.7,.55,Z*.46,X*.27+i*1.15,.3,sz+2,i%2?0x2a2e36:0x14161a,{m:.2});
+tb(g,X*.62,.5,.9,-X*.1,.33,Z*.14,0x14161a,{m:.2});if(Z>25)tb(g,X*.62,.5,.9,-X*.1,.33,Z*.14+5,0x14161a,{m:.2});
+tb(g,3.8,.8,3.8,X*.22,.5,Z*.3,0x353a43,{m:.6});tb(g,7,.4,2.4,sx,.28,sz+5.4,0x4a505b,{m:.6});
+tb(g,X*.4,.06,.2,0,.18,Z/2-.3,0x66ffaa,{em:0x22aa66});return g},
+ram(n){const g=new THREE.Group(),c=tone(n,0x2c2f37),rgb=/rgb|argb|trident|lights|dominator/i.test(n),m=/\((\d)x/.exec(n),k=Math.min(2,m?+m[1]:1);
+for(let i=0;i<k;i++){const z=(i-(k-1)/2)*1.5,x=(i-(k-1)/2)*.5;
+tb(g,13.3,3.1,.12,x,0,z,0x1f5a46,{m:.1});tb(g,13.3,.3,.16,x,-1.4,z,0xd5b55d,{m:.8});
+tb(g,13.1,3.3,.7,x,.3,z,c,{m:.6,r:.4});tb(g,12.4,.22,.74,x,2.0,z,rgb?0xff4fd8:0x8a8f99,{em:rgb?0xff2fb8:0,m:.5})}return g},
+gpu(n,s){const g=new THREE.Group(),L=(parseFloat(s.len)||300)/10,H=12,c=tone(n,0x24272e),nf=L>=29?3:2,r=Math.min(H*.42,L/(nf*2.2));
+tb(g,L,H,4.2,0,0,0,c,{m:.5,r:.45});
+for(let i=0;i<nf;i++)tfan(g,-L/2+L*(i+.5)/nf,-.3,2.13,r);
+tb(g,.25,H*1.18,3.4,-L/2-.12,-.2,.4,0xb9bec6,{m:.8});tb(g,L*.3,.5,.2,-L/2+L*.2,-H/2-.2,0,0xd5b55d,{m:.8});
+tb(g,L*.92,.16,.1,0,H/2-.45,2.12,/white/i.test(n)?0xdddddd:0x66a5ff,{em:0x2255aa});return g},
+sto(n){const g=new THREE.Group();
+if(/hdd|hard drive|\brpm\b|barracuda|ironwolf|skyhawk|exos|\b(5400|7200)/i.test(n)){tb(g,14.7,2.6,10.2,0,0,0,0xaeb4bc,{m:.8,r:.35});tb(g,9,.05,6,0,1.33,0,0x2b2f36);[-6.2,6.2].forEach(x=>tc(g,.3,.05,x,1.33,4.2,0x555b66,{}))}
+else if(/m\.?2|nvme|pcie|gen\s?[345]/i.test(n)){tb(g,8,.12,2.2,0,0,0,0x1f5a46,{m:.1});tb(g,6.8,.2,2.1,-.4,.14,0,tone(n,0x14161a),{m:.5});tb(g,3,.04,1.3,-1.5,.26,0,0x8a8f99,{m:.6});tb(g,.7,.1,1.8,3.8,0,0,0xd5b55d,{m:.8})}
+else{tb(g,10,.7,7,0,0,0,0x2b2f36,{m:.6});tb(g,8,.03,5,0,.37,0,0xcfd4da,{m:.3});tb(g,1.6,.4,5,5.4,0,0,0xd5b55d,{m:.8})}return g},
+psu(n){const g=new THREE.Group();tb(g,15,8.6,14,0,0,0,0x1a1c20,{m:.5});
+const f=tfan(g,0,4.33,0,3.9);f.rotation.x=-Math.PI/2;tb(g,12,1.1,.1,0,-2.4,7.05,0x2f6bff,{em:0x123377});
+for(let i=0;i<5;i++)tb(g,.1,1.3,1.3,7.55,-2.2+i*1.15,-3,0x0c0d10,{m:.2});return g},
+case(n,s){const g=new THREE.Group(),W=(+s.dw||230)/10,H=(+s.dh||470)/10,D=(+s.dd||450)/10,c=tone(n,0x2b2f36);
+tb(g,W,.6,D,0,H/2,0,c);tb(g,W,.6,D,0,-H/2,0,c);tb(g,.6,H,D,-W/2,0,0,c);tb(g,W,H,.6,0,0,-D/2,c);tb(g,W,H,.6,0,0,D/2,c,{m:.2});
+tb(g,.3,H,D,W/2,0,0,0x8aa0b8,{t:.2,m:.2,r:.1});
+tb(g,.3,H*.55,D*.55,-W/2+.5,H*.14,-D*.12,0x1d2b27,{m:.1});tb(g,W*.5,4.5,D*.5,-W/2+W*.3,-H*.02,-D*.12,0x14161a,{m:.5});tb(g,W*.7,H*.1,D*.3,-W*.1,-H/2+H*.07,-D*.3,0x0f1114,{m:.4});
+const nf=H>400?3:2;for(let i=0;i<nf;i++)tfan(g,0,(i-(nf-1)/2)*13,D/2+.32,Math.min(6,W*.27));return g},
+cool(n,s){const g=new THREE.Group(),aio=s.aio==='1'||/aio|liquid|water|\b(120|140|240|280|360|420)\s?mm/i.test(n);
+if(aio){const m=/\b(120|140|240|280|360|420)\b/.exec(n),R=m?+m[1]:240,nf=R>=360?3:R>=240?2:1,fs=(R===140||R===280||R===420)?14:12,rl=nf*fs+.4;
+tb(g,rl,fs+.4,2.7,0,0,0,tone(n,0x1c1e23),{m:.5});for(let i=0;i<nf;i++)tfan(g,-rl/2+fs*(i+.5)+.2,0,1.37,fs*.46);
+[1.2,-1.2].forEach(y=>tc(g,.55,10,-rl/2-5,y,0,0x15171a,{},[0,0,Math.PI/2]));
+tc(g,3.7,5,-rl/2-10.5,0,0,0x1a1c20,{m:.5},[Math.PI/2,0,0]);tc(g,3.2,.3,-rl/2-10.5,0,2.55,0xff4fa3,{em:0xff2f8f},[Math.PI/2,0,0])}
+else{const Hc=(+s.height||155)/10,c=tone(n,0xaab2bc);tb(g,5,1.2,5,0,0,0,0xb87333,{m:.8});
+for(let i=0;i<4;i++)tc(g,.32,Hc-1.5,-2+i*1.33,(Hc-1.5)/2+.6,0,0xb87333,{m:.8});
+const N=26;for(let i=0;i<N;i++)tb(g,12,.08,5.2,0,2.2+i*(Hc-3)/N,0,c,{m:.7,r:.4});
+tb(g,12,Hc*.8,.3,0,Hc*.5,2.9,0x14161a,{m:.2});tfan(g,0,Hc*.5,3.1,5.3)}return g}};
+const th3V={cpu:[.5,1.2,.8],mb:[.35,1.2,.95],ram:[.6,.35,1],gpu:[.5,.4,1],sto:[.5,1,.8],psu:[.6,.8,1],case:[1,.35,1.1],cool:[.7,.4,1]};
+function th3render(cat,name,sp){if(!window.THREE)return'';
+try{if(!TH3.r){const cv=document.createElement('canvas'),r=TH3.r=new THREE.WebGLRenderer({canvas:cv,antialias:true,preserveDrawingBuffer:true});r.setPixelRatio(1);r.setSize(168,144,false);r.setClearColor(0x2a2f39,1);
+const sc=TH3.sc=new THREE.Scene();sc.add(new THREE.HemisphereLight(0xffffff,0x5a5e6a,1.25));
+const a=new THREE.DirectionalLight(0xffffff,.95);a.position.set(4,7,6);sc.add(a);const b=new THREE.DirectionalLight(0x8fb0ff,.45);b.position.set(-6,2,-4);sc.add(b);
+TH3.cam=new THREE.PerspectiveCamera(30,168/144,.1,500)}
+const g=(th3B[cat]||th3B.mb)(name,sp);TH3.sc.add(g);
+const bb=new THREE.Box3().setFromObject(g),ct=bb.getCenter(new THREE.Vector3()),rad=bb.getSize(new THREE.Vector3()).length()/2,
+dv=new THREE.Vector3(...(th3V[cat]||[.8,.5,1])).normalize();
+TH3.cam.position.copy(ct).addScaledVector(dv,rad/Math.sin(Math.PI/12)*1.04);TH3.cam.lookAt(ct);
+TH3.r.render(TH3.sc,TH3.cam);const u=TH3.r.domElement.toDataURL('image/png');
+TH3.sc.remove(g);g.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)o.material.dispose()});return u}catch(e){return''}}
+TH3.q=[];
+function th3(cat,name,sp){if(!window.THREE)return'';sp=sp||{};const k=[cat,name,sp.form,sp.len,sp.height,sp.aio,sp.dw,sp.dh,sp.dd].join('|');
+if(TH3.c[k]!==undefined)return TH3.c[k]?'src="'+TH3.c[k]+'"':'';TH3.q.push([k,cat,name,sp]);return 'data-q="'+(TH3.q.length-1)+'"'}
+setInterval(()=>{let n=0;for(const im of document.querySelectorAll('img[data-q]')){if(n++>=3)break;const q=TH3.q[+im.dataset.q];im.removeAttribute('data-q');if(!q)continue;
+if(TH3.c[q[0]]===undefined)TH3.c[q[0]]=th3render(q[1],q[2],q[3]);if(TH3.c[q[0]])im.src=TH3.c[q[0]]}},40);
+
+function teaser(cat,img='',size='',name='',spec={}){
 const art={
 cpu:'<rect x="17" y="12" width="30" height="30" rx="3" fill="#222831" stroke="#667386" stroke-width="2"/><rect x="24" y="19" width="16" height="16" rx="2" fill="#c5a96b"/><path d="M22 8v4m8-4v4m8-4v4M22 42v4m8-4v4m8-4v4M13 18h4m-4 9h4m-4 9h4m30-18h4m-4 9h4m-4 9h4" stroke="#8b94a3" stroke-width="2"/>',
 mb:'<rect x="12" y="7" width="40" height="48" rx="3" fill="#21443a" stroke="#5d9c7d" stroke-width="2"/><rect x="22" y="18" width="19" height="19" rx="2" fill="#222831" stroke="#aab4bf"/><rect x="43" y="12" width="4" height="28" rx="1" fill="#d5b55d"/><rect x="17" y="41" width="26" height="3" fill="#c5a96b"/><circle cx="18" cy="13" r="2" fill="#bdc7d2"/><circle cx="46" cy="48" r="2" fill="#bdc7d2"/>',
@@ -396,8 +467,8 @@ case:'<path d="M20 7h27l6 5v43H20z" fill="#252a32" stroke="#778394" stroke-width
 cool:'<rect x="13" y="10" width="38" height="44" rx="3" fill="#343a44" stroke="#8995a5" stroke-width="2"/><circle cx="32" cy="32" r="14" fill="#191d23" stroke="#708092" stroke-width="2"/><circle cx="32" cy="32" r="3" fill="#c5a96b"/><path d="M32 18v11m12 3H33m-1 14V34m-12-2h10" stroke="#8a97a8" stroke-width="2"/>'
 };
 const photo=PHOTOS[cat+':'+name.trim().toLowerCase()],url=/^https?:/.test(img||'')?img:photo?.url;
-const svg=`<svg viewBox="0 0 64 64" aria-hidden="true"${url?' hidden':''}>${art[cat]||art.mb}</svg>`;
-if(!url)return `<div class="teaser ${size}" title="Illustration; product photo unavailable">${svg}</div>`;
+const t3f=th3(cat,name,spec),svg=t3f?`<img class="t3" ${t3f} alt=""${url?' hidden':''}>`:`<svg viewBox="0 0 64 64" aria-hidden="true"${url?' hidden':''}>${art[cat]||art.mb}</svg>`;
+if(!url)return `<div class="teaser ${size}" title="${t3f?'Generic 3D model of this part type, sized from its specs':'Illustration; product photo unavailable'}">${svg}</div>`;
 const credit=photo&&url===photo.url?`<small class="photo-credit">Photo: <a href="${esc(photo.source)}" target="_blank" rel="noopener">${esc(photo.author)}</a> · <a href="${esc(photo.licenseUrl)}" target="_blank" rel="noopener">${esc(photo.license)}</a></small>`:'';
 return `<div class="teaser-wrap ${size?'th-wrap':''}"><div class="teaser ${size}"><img src="${esc(url)}" alt="" loading="lazy" onerror="this.hidden=true;this.nextElementSibling.hidden=false;this.parentElement.title='Photo could not be loaded'">${svg}</div>${credit}</div>`
 }
@@ -420,11 +491,11 @@ const has=nm=>q.every(t=>nm.toLowerCase().includes(t));
 const mine=parts.filter(x=>x.cat===cat&&has(x.name));
 const items=(CATS_[cat]||[]).filter(x=>(!yr||x.y>=yr)&&has(x.n)).sort((a,b)=>b.y-a.y||a.n.localeCompare(b.n));
 const info=(sp)=>esc(Object.entries(sp).filter(e=>e[1]&&!/^(dw|dh|dd|aio)$/.test(e[0])).map(e=>e[0]+' '+e[1]).join(', '));
-const row=(name,sub,st,tag,img='')=>`<div class="opt" data-preview="${tag}">${teaser(cat,img,'',name)}<div class="t">${esc(name)}<small>${sub}</small>${comparePrices(name)}</div><span class="badge ${st}">${lab[st]}</span><button class="p" data-pick="${tag}">Use</button></div>`;
-let html=mine.map(p=>row(p.name,(p.price?'$'+p.price.toFixed(2)+' · ':'')+info(p.spec)+' · saved',status(cat,p),'p:'+p.id,p.img)).join('');
+const row=(name,sub,st,tag,img='',spec={})=>`<div class="opt" data-preview="${tag}">${teaser(cat,img,'',name,spec)}<div class="t">${esc(name)}<small>${sub}</small>${comparePrices(name)}</div><span class="badge ${st}">${lab[st]}</span><button class="p" data-pick="${tag}">Use</button></div>`;
+let html=mine.map(p=>row(p.name,(p.price?'$'+p.price.toFixed(2)+' · ':'')+info(p.spec)+' · saved',status(cat,p),'p:'+p.id,p.img,p.spec)).join('');
 shown=[];let n=0;
 for(const x of items){const st=status(cat,{id:'tmp',cat,name:x.n,price:0,spec:x.s});if(fit&&st==='bad')continue;n++;
-if(shown.length<60){shown.push(x);html+=row(x.n,[x.y||'',x.c,info(x.s)].filter(Boolean).join(' · '),st,'c:'+(shown.length-1),x.img)}}
+if(shown.length<60){shown.push(x);html+=row(x.n,[x.y||'',x.c,info(x.s)].filter(Boolean).join(' · '),st,'c:'+(shown.length-1),x.img,x.s)}}
 $('mlist').innerHTML=html||'<div style="color:var(--mu);padding:8px 0">Nothing matches.</div>';
 $('mmsg').textContent=(CATS_[cat]||[]).length?`${n} matches${n>60?' (showing 60, search to narrow)':''} · Hover a part to preview it in 3D.`:'Catalog is empty. Run: python build_catalog.py'}
  $('mlist').onpointerover=e=>{const row=e.target.closest('.opt[data-preview]');if(row&&!row.contains(e.relatedTarget))previewItem(row.dataset.preview)};
