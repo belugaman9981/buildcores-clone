@@ -15,3 +15,4 @@ Parts show a small 3D teaser (a generic model sized from the part's specs). As y
 for each visible part (Bing Images, then DuckDuckGo, then Wikimedia Commons) and saves it in `image_cache/`. Photos come from web
 search results and may be a different variant of the part; they're for personal use. Run `python test_photos.py` to check which
 photo sources work on your machine. Parts with a garbled release year are treated as unknown and only appear under "All years".
+ 
