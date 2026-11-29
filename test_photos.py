@@ -1,4 +1,4 @@
-"""Run this next to pcpicker.py:  python test_photos.py 
+"""Run this next to pcpicker.py:  python test_photos.py
 Checks each photo source on YOUR machine and prints what happened. Paste the output if anything fails."""
 import pcpicker as pp
 
