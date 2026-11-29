@@ -75,6 +75,15 @@ def records():
             yield rev[m.group(1)], json.loads(z.read(name))
 
 
+def year(y):
+    """Release year, or 0 if missing/garbled (the data has typos like 20117)."""
+    try:
+        y = int(y)
+    except (TypeError, ValueError):
+        return 0
+    return y if 1995 <= y <= 2030 else 0
+
+
 def write_json(path, items):
     """Write the whole file in one go, retrying. Some drives (cloud-synced or external, e.g. G:) fail
     with 'OSError 22' on many small writes or while a sync tool has the file locked."""
@@ -106,7 +115,7 @@ def main():
         if not name:
             continue
         s = {a: b for a, b in spec(k, d).items() if b != ""}
-        out[k].append({"id": d.get("opendb_id"), "n": name, "y": md.get("releaseYear") or 0,
+        out[k].append({"id": d.get("opendb_id"), "n": name, "y": year(md.get("releaseYear")),
                        "m": md.get("manufacturer") or "", "c": ", ".join(d.get("color") or []), "s": s})
     for k, items in out.items():
         write_json(os.path.join(OUT, k + ".json"), items)

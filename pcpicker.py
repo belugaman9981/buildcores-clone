@@ -1,6 +1,6 @@
 """BuildPicker (local). Run: python buildpicker.py  ->  http://127.0.0.1:8000
 Needs env var DEEPSEEK_API_KEY. Uses only the standard library."""
-import base64, datetime, traceback, json, os, re, urllib.parse, urllib.request, urllib.error
+import base64, datetime, hashlib, threading, time, traceback, json, os, re, urllib.parse, urllib.request, urllib.error
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -198,6 +198,108 @@ def suggest(cat, fields, build, tier=""):
     return json.loads(m.group(0))
 
 
+IMG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "image_cache")
+IMG_SEM = threading.Semaphore(3)
+IMG_MISS = {}
+IMG_HDR = {**UA, "Accept-Language": "en-US,en;q=0.9"}
+
+
+def http_text(url, referer=None, timeout=15):
+    h = dict(IMG_HDR, Accept="text/html,application/json,*/*;q=0.8")
+    if referer:
+        h["Referer"] = referer
+    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
+        return r.read(1500000).decode("utf-8", "ignore")
+
+
+def http_bytes(url, timeout=12, limit=4000000):
+    origin = "/".join(url.split("/")[:3]) + "/"
+    h = dict(IMG_HDR, Accept="image/avif,image/webp,image/*,*/*;q=0.8", Referer=origin)
+    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
+        return r.read(limit)
+
+
+def image_ext(b):
+    if b[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if b[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "webp"
+    return ""
+
+
+def src_bing(q):
+    html = http_text("https://www.bing.com/images/search?setlang=en&first=1&q=" + urllib.parse.quote(q + " product photo"))
+    out = []
+    for m in re.finditer(r'\bm="(\{[^"]*\})"', html):
+        try:
+            u = json.loads(unescape(m.group(1))).get("murl")
+        except Exception:
+            continue
+        if u and u.startswith("http") and u not in out:
+            out.append(u)
+    if not out:
+        t = re.search(r"<title>(.*?)</title>", html, re.S)
+        print("[photos] Bing: no image results | page title:", (t.group(1).strip() if t else "none"))
+    return out
+
+
+def src_ddg(q):
+    qq = urllib.parse.quote(q + " product")
+    html = http_text("https://duckduckgo.com/?iax=images&ia=images&q=" + qq)
+    m = re.search(r"vqd=[\"']?([\d-]+)", html)
+    if not m:
+        print("[photos] DuckDuckGo: no search token")
+        return []
+    j = json.loads(http_text("https://duckduckgo.com/i.js?o=json&l=us-en&p=1&q=" + qq + "&vqd=" + m.group(1),
+                             referer="https://duckduckgo.com/"))
+    return [r["image"] for r in j.get("results", []) if r.get("image", "").startswith("http")]
+
+
+def src_wikimedia(q):
+    j = json.loads(http_text("https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6"
+                             "&gsrlimit=5&prop=imageinfo&iiprop=url&iiurlwidth=400&format=json&gsrsearch=" + urllib.parse.quote(q)))
+    pages = sorted((j.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
+    return [p["imageinfo"][0].get("thumburl") or p["imageinfo"][0]["url"] for p in pages if p.get("imageinfo")]
+
+
+IMG_SOURCES = [("Bing", src_bing), ("DuckDuckGo", src_ddg), ("Wikimedia Commons", src_wikimedia)]
+
+
+def product_image(name):
+    """Cached real-world photo for a part -> '/imgcache/<file>' or '' if none found."""
+    key = hashlib.sha1(name.lower().encode("utf-8")).hexdigest()[:16]
+    os.makedirs(IMG_DIR, exist_ok=True)
+    for ext in ("jpg", "png", "webp"):
+        if os.path.exists(os.path.join(IMG_DIR, key + "." + ext)):
+            return "/imgcache/" + key + "." + ext
+    if time.time() - IMG_MISS.get(key, 0) < 600:
+        return ""
+    q = " ".join(re.sub(r"[()\[\],]", " ", name).split()[:12])
+    with IMG_SEM:
+        for label, fn in IMG_SOURCES:
+            try:
+                cands = fn(q)[:6]
+            except Exception as e:
+                print("[photos]", label, "failed for", repr(name), "->", repr(e))
+                continue
+            for u in cands:
+                try:
+                    b = http_bytes(u)
+                    ext = image_ext(b)
+                    if ext and len(b) > 4000:
+                        with open(os.path.join(IMG_DIR, key + "." + ext), "wb") as f:
+                            f.write(b)
+                        print("[photos]", repr(name), "<-", label)
+                        return "/imgcache/" + key + "." + ext
+                except Exception as e:
+                    print("[photos] download failed:", u[:70], "->", repr(e)[:80])
+    print("[photos] no photo found for", repr(name))
+    IMG_MISS[key] = time.time()
+    return ""
+
+
 class H(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="application/json"):
         b = body if isinstance(body, bytes) else body.encode()
@@ -211,6 +313,14 @@ class H(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/catalog/(\w+)\.json", self.path.split("?")[0])
         if m:
             return self._send(200, json.dumps(CATALOG.get(m.group(1), []), separators=(",", ":")))
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/api/image":
+            nm = (urllib.parse.parse_qs(u.query).get("name") or [""])[0].strip()
+            return self._send(200, json.dumps({"url": product_image(nm) if nm else ""}))
+        m = re.fullmatch(r"/imgcache/([0-9a-f]{16}\.(jpg|png|webp))", u.path)
+        if m and os.path.exists(os.path.join(IMG_DIR, m.group(1))):
+            with open(os.path.join(IMG_DIR, m.group(1)), "rb") as f:
+                return self._send(200, f.read(), "image/" + ("jpeg" if m.group(2) == "jpg" else m.group(2)))
         self._send(200, PAGE, "text/html; charset=utf-8")
 
     def do_POST(self):
@@ -276,7 +386,7 @@ input,select{width:100%}label{font-size:12px;color:var(--mu);display:block;margi
 .teaser svg{width:100%;height:100%}.teaser img{width:100%;height:100%;object-fit:contain;background:#fff}
 .teaser-wrap{width:100px;flex:none}.teaser-wrap.th-wrap{width:80px}.photo-credit{display:block;font-size:9px;line-height:1.2;color:var(--mu);margin-top:3px}
 .teaser [hidden]{display:none}
-.teaser.th{width:64px;height:56px}.teaser img.t3{background:#2a2f39}.opt{min-height:86px}.opt:hover{background:color-mix(in srgb,var(--ac) 7%,var(--card))}
+.teaser.th{width:64px;height:56px}.teaser img.t3{background:#2a2f39;object-fit:contain}.teaser img[data-ph]{background:#fff}.opt{min-height:86px}.opt:hover{background:color-mix(in srgb,var(--ac) 7%,var(--card))}
 .slot .nm small{display:block;color:var(--mu);font-size:12px}.slot a.buy{background:var(--ac);color:#fff;text-decoration:none;border-radius:8px;padding:6px 12px;font-size:13px}
 .price-link{font-size:12px;white-space:normal;overflow-wrap:anywhere}
 </style></head><body>
@@ -449,11 +559,21 @@ dv=new THREE.Vector3(...(th3V[cat]||[.8,.5,1])).normalize();
 TH3.cam.position.copy(ct).addScaledVector(dv,rad/Math.sin(Math.PI/12)*1.04);TH3.cam.lookAt(ct);
 TH3.r.render(TH3.sc,TH3.cam);const u=TH3.r.domElement.toDataURL('image/png');
 TH3.sc.remove(g);g.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)o.material.dispose()});return u}catch(e){return''}}
-TH3.q=[];
-function th3(cat,name,sp){if(!window.THREE)return'';sp=sp||{};const k=[cat,name,sp.form,sp.len,sp.height,sp.aio,sp.dw,sp.dh,sp.dd].join('|');
-if(TH3.c[k]!==undefined)return TH3.c[k]?'src="'+TH3.c[k]+'"':'';TH3.q.push([k,cat,name,sp]);return 'data-q="'+(TH3.q.length-1)+'"'}
+TH3.q=[];TH3.ph={};TH3.pq=[];TH3.pn=0;
+function th3(cat,name,sp){if(!window.THREE)return'';sp=sp||{};const k=[cat,name,sp.form,sp.len,sp.height,sp.aio,sp.dw,sp.dh,sp.dd].join('|'),pu=TH3.ph[(name||'').toLowerCase()];
+if(pu)return 'src="'+pu+'" data-ph="1"';
+if(TH3.c[k]!==undefined&&(window.NOPHOTO||pu===''))return TH3.c[k]?'src="'+TH3.c[k]+'"':'';
+TH3.q.push([k,cat,name,sp]);return (TH3.c[k]?'src="'+TH3.c[k]+'" ':'')+'data-q="'+(TH3.q.length-1)+'"'}
 setInterval(()=>{let n=0;for(const im of document.querySelectorAll('img[data-q]')){if(n++>=3)break;const q=TH3.q[+im.dataset.q];im.removeAttribute('data-q');if(!q)continue;
-if(TH3.c[q[0]]===undefined)TH3.c[q[0]]=th3render(q[1],q[2],q[3]);if(TH3.c[q[0]])im.src=TH3.c[q[0]]}},40);
+if(TH3.c[q[0]]===undefined)TH3.c[q[0]]=th3render(q[1],q[2],q[3]);if(TH3.c[q[0]]&&!im.getAttribute('src'))im.src=TH3.c[q[0]];
+im._n=q[2];if(!window.NOPHOTO){if(th3IO)th3IO.observe(im);else th3Photo(im)}}},40);
+const yy=x=>x.y>=1995&&x.y<=new Date().getFullYear()+1?x.y:0;
+const th3IO=window.IntersectionObserver?new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){th3IO.unobserve(e.target);th3Photo(e.target)}}),{rootMargin:'120px'}):null;
+function th3Photo(im){if(window.NOPHOTO||!im._n||im.dataset.ph)return;TH3.pq.push(im);th3Pump()}
+function th3Set(im,u){if(!u||!im.isConnected)return;const t=new Image();t.onload=()=>{im.src=u;im.dataset.ph='1';im.title='Photo from a web image search (may be a different variant)'};t.src=u}
+function th3Pump(){while(TH3.pn<3&&TH3.pq.length){const im=TH3.pq.shift(),n=im._n,nk=(n||'').toLowerCase();if(!n||!im.isConnected)continue;
+if(TH3.ph[nk]!==undefined){th3Set(im,TH3.ph[nk]);continue}
+TH3.pn++;fetch('/api/image?name='+encodeURIComponent(n)).then(r=>r.json()).then(j=>{TH3.ph[nk]=j.url||'';th3Set(im,j.url)}).catch(()=>{TH3.ph[nk]=''}).finally(()=>{TH3.pn--;th3Pump()})}}
 
 function teaser(cat,img='',size='',name='',spec={}){
 const art={
@@ -489,13 +609,13 @@ function drawCh(){clearPreview();const cat=chCat,lab={ok:'Works with your build'
 const q=$('msearch').value.toLowerCase().split(/\s+/).filter(Boolean),yr=+$('myear').value,fit=$('mfit').checked;
 const has=nm=>q.every(t=>nm.toLowerCase().includes(t));
 const mine=parts.filter(x=>x.cat===cat&&has(x.name));
-const items=(CATS_[cat]||[]).filter(x=>(!yr||x.y>=yr)&&has(x.n)).sort((a,b)=>b.y-a.y||a.n.localeCompare(b.n));
+const items=(CATS_[cat]||[]).filter(x=>(!yr||yy(x)>=yr)&&has(x.n)).sort((a,b)=>yy(b)-yy(a)||a.n.localeCompare(b.n));
 const info=(sp)=>esc(Object.entries(sp).filter(e=>e[1]&&!/^(dw|dh|dd|aio)$/.test(e[0])).map(e=>e[0]+' '+e[1]).join(', '));
 const row=(name,sub,st,tag,img='',spec={})=>`<div class="opt" data-preview="${tag}">${teaser(cat,img,'',name,spec)}<div class="t">${esc(name)}<small>${sub}</small>${comparePrices(name)}</div><span class="badge ${st}">${lab[st]}</span><button class="p" data-pick="${tag}">Use</button></div>`;
 let html=mine.map(p=>row(p.name,(p.price?'$'+p.price.toFixed(2)+' · ':'')+info(p.spec)+' · saved',status(cat,p),'p:'+p.id,p.img,p.spec)).join('');
 shown=[];let n=0;
 for(const x of items){const st=status(cat,{id:'tmp',cat,name:x.n,price:0,spec:x.s});if(fit&&st==='bad')continue;n++;
-if(shown.length<60){shown.push(x);html+=row(x.n,[x.y||'',x.c,info(x.s)].filter(Boolean).join(' · '),st,'c:'+(shown.length-1),x.img,x.s)}}
+if(shown.length<60){shown.push(x);html+=row(x.n,[yy(x)||'',x.c,info(x.s)].filter(Boolean).join(' · '),st,'c:'+(shown.length-1),x.img,x.s)}}
 $('mlist').innerHTML=html||'<div style="color:var(--mu);padding:8px 0">Nothing matches.</div>';
 $('mmsg').textContent=(CATS_[cat]||[]).length?`${n} matches${n>60?' (showing 60, search to narrow)':''} · Hover a part to preview it in 3D.`:'Catalog is empty. Run: python build_catalog.py'}
  $('mlist').onpointerover=e=>{const row=e.target.closest('.opt[data-preview]');if(row&&!row.contains(e.relatedTarget))previewItem(row.dataset.preview)};
