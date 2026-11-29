@@ -229,16 +229,44 @@ def image_ext(b):
     return ""
 
 
+def _norm(s):
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def match_terms(name):
+    """(brand/series words, model numbers) a result must mention to count as this part."""
+    words = [w.lower() for w in re.findall(r"[A-Za-z]{3,}", name)]
+    skip = {"the", "with", "and", "for", "black", "white", "silver", "gray", "grey", "edition", "series", "gaming"}
+    words = [w for w in words if w not in skip][:2]
+    toks = []
+    for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9.\-]*", name):
+        if not re.search(r"\d", t) or re.match(r"(?i)^(m\.2|ddr\d|gddr\d|cl\d+|pcie|gen\d)", t):
+            continue
+        if re.match(r"(?i)^\d+(gb|tb|mb|g|w|mhz|mt|hz|mm|rpm|cm|v)$", t) or re.match(r"(?i)^\d+x\d+(gb|tb)?$", t) or re.fullmatch(r"(?i)\d*x\d*|\d+\.\d+", t):
+            continue
+        n = _norm(t)
+        if (len(n) >= 3 or (len(n) == 2 and re.search(r"[a-z]", n) and re.search(r"\d", n))) and n not in toks:
+            toks.append(n)
+    return words, toks[:3]
+
+
+def relevant(name, text):
+    words, toks = match_terms(name)
+    t = _norm(text)
+    return bool(toks) and all(w in t for w in words) and all(k in t for k in toks)
+
+
 def src_bing(q):
     html = http_text("https://www.bing.com/images/search?setlang=en&first=1&q=" + urllib.parse.quote(q + " product photo"))
     out = []
     for m in re.finditer(r'\bm="(\{[^"]*\})"', html):
         try:
-            u = json.loads(unescape(m.group(1))).get("murl")
+            j = json.loads(unescape(m.group(1)))
         except Exception:
             continue
-        if u and u.startswith("http") and u not in out:
-            out.append(u)
+        u = j.get("murl")
+        if u and u.startswith("http"):
+            out.append((u, " ".join([j.get("t", ""), j.get("desc", ""), j.get("purl", ""), u])))
     if not out:
         t = re.search(r"<title>(.*?)</title>", html, re.S)
         print("[photos] Bing: no image results | page title:", (t.group(1).strip() if t else "none"))
@@ -254,22 +282,16 @@ def src_ddg(q):
         return []
     j = json.loads(http_text("https://duckduckgo.com/i.js?o=json&l=us-en&p=1&q=" + qq + "&vqd=" + m.group(1),
                              referer="https://duckduckgo.com/"))
-    return [r["image"] for r in j.get("results", []) if r.get("image", "").startswith("http")]
+    return [(r["image"], " ".join([r.get("title", ""), r.get("url", ""), r["image"]]))
+            for r in j.get("results", []) if r.get("image", "").startswith("http")]
 
 
-def src_wikimedia(q):
-    j = json.loads(http_text("https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6"
-                             "&gsrlimit=5&prop=imageinfo&iiprop=url&iiurlwidth=400&format=json&gsrsearch=" + urllib.parse.quote(q)))
-    pages = sorted((j.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
-    return [p["imageinfo"][0].get("thumburl") or p["imageinfo"][0]["url"] for p in pages if p.get("imageinfo")]
-
-
-IMG_SOURCES = [("Bing", src_bing), ("DuckDuckGo", src_ddg), ("Wikimedia Commons", src_wikimedia)]
+IMG_SOURCES = [("Bing", src_bing), ("DuckDuckGo", src_ddg)]
 
 
 def product_image(name):
     """Cached real-world photo for a part -> '/imgcache/<file>' or '' if none found."""
-    key = hashlib.sha1(name.lower().encode("utf-8")).hexdigest()[:16]
+    key = hashlib.sha1(("v2|" + name.lower()).encode("utf-8")).hexdigest()[:16]
     os.makedirs(IMG_DIR, exist_ok=True)
     for ext in ("jpg", "png", "webp"):
         if os.path.exists(os.path.join(IMG_DIR, key + "." + ext)):
@@ -280,18 +302,19 @@ def product_image(name):
     with IMG_SEM:
         for label, fn in IMG_SOURCES:
             try:
-                cands = fn(q)[:6]
+                res = fn(q)
             except Exception as e:
                 print("[photos]", label, "failed for", repr(name), "->", repr(e))
                 continue
-            for u in cands:
+            good = [u for u, text in res if relevant(name, text)][:5]
+            print("[photos]", label, repr(name), "->", len(res), "results,", len(good), "match the brand and model")
+            for u in good:
                 try:
                     b = http_bytes(u)
                     ext = image_ext(b)
-                    if ext and len(b) > 4000:
+                    if ext and len(b) > 8000:
                         with open(os.path.join(IMG_DIR, key + "." + ext), "wb") as f:
                             f.write(b)
-                        print("[photos]", repr(name), "<-", label)
                         return "/imgcache/" + key + "." + ext
                 except Exception as e:
                     print("[photos] download failed:", u[:70], "->", repr(e)[:80])
