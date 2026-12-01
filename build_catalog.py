@@ -1,4 +1,4 @@
-"""Build the local parts catalog from BuildCores OpenDB.  
+"""Build the local parts catalog from BuildCores OpenDB. 
 
 Run once:   python build_catalog.py
 Or from a local clone:   python build_catalog.py --dir path/to/buildcores-open-db/open-db
