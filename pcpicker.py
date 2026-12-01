@@ -1,4 +1,4 @@
- """BuildPicker (local). Run: python buildpicker.py  ->  http://127.0.0.1:8000
+"""BuildPicker (local). Run: python buildpicker.py  ->  http://127.0.0.1:8000
 Needs env var DEEPSEEK_API_KEY. Uses only the standard library."""
 import base64, datetime, hashlib, threading, time, traceback, json, os, re, urllib.parse, urllib.request, urllib.error
 from html import unescape
